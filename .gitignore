@@ -1,0 +1,24 @@
+# Build & Runtime Outputs
+[Bb]in/
+[Oo]bj/
+bin-app/
+publish/
+dist/
+out/
+
+# User Data, Credentials & Local Cache (NEVER commit POESESSID or local settings!)
+data/
+settings.json
+*.cache
+
+# IDE & OS
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.log
+Thumbs.db
+.DS_Store

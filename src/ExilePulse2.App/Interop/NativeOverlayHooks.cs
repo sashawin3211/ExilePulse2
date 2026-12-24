@@ -1,0 +1,755 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using ExilePulse2.Core.Services;
+
+namespace ExilePulse2.App.Interop;
+
+public sealed class NativeOverlayHooks : IDisposable
+{
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+    private const int WM_MOUSEWHEEL = 0x020A;
+
+    private const uint LLKHF_INJECTED = 0x00000010;
+    private static readonly UIntPtr InjectedTag = new(0x45503250); // "EP2P"
+
+    private const int VK_SHIFT = 0x10;
+    private const int VK_LSHIFT = 0xA0;
+    private const int VK_RSHIFT = 0xA1;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_LCONTROL = 0xA2;
+    private const int VK_RCONTROL = 0xA3;
+    private const int VK_MENU = 0x12; // Alt
+    private const int VK_LMENU = 0xA4;
+    private const int VK_RMENU = 0xA5;
+    private const int VK_ESCAPE = 0x1B;
+    private const int VK_RETURN = 0x0D;
+    private const int VK_SPACE = 0x20;
+    private const int VK_LEFT = 0x25;
+    private const int VK_RIGHT = 0x27;
+    private const int VK_C = 0x43;
+    private const int VK_D = 0x44;
+    private const int VK_T = 0x54;
+    private const int VK_W = 0x57;
+    private const int VK_F5 = 0x74;
+
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const uint MAPVK_VK_TO_VSC = 0;
+
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+
+    private const int VK_LBUTTON = 0x01;
+    private const int VK_RBUTTON = 0x02;
+    private const int VK_MBUTTON = 0x04;
+
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    // 40-byte x64 Win32 INPUT struct (MUST match sizeof(INPUT) == 40 on x64 or SendInput returns ERROR_INVALID_PARAMETER!)
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    private readonly LowLevelKeyboardProc _hookDelegate;
+    private readonly LowLevelMouseProc _mouseHookDelegate;
+    private readonly HotkeyRepeatGuard _repeatGuard = new();
+    private IntPtr _hookHandle = IntPtr.Zero;
+    private IntPtr _mouseHookHandle = IntPtr.Zero;
+    private IntPtr _lastForegroundHwnd = IntPtr.Zero;
+    private bool _disposed;
+
+    private volatile bool _physicalLCtrlDown;
+    private volatile bool _physicalRCtrlDown;
+    private volatile bool _physicalLAltDown;
+    private volatile bool _physicalRAltDown;
+    private volatile bool _physicalLShiftDown;
+    private volatile bool _physicalRShiftDown;
+
+    public Func<bool> AllowCtrlDOutsideGame { get; set; } = () => false;
+    public Func<bool> IsOverlayOpen { get; set; } = () => false;
+    public Func<bool> IsOverlayPinned { get; set; } = () => false;
+    public Func<bool> EnableCtrlWheelStashScroll { get; set; } = () => true;
+    public Func<bool> EnableHideoutCommand { get; set; } = () => true;
+
+    public event Action<bool>? PriceCheckTriggered; // bool = forcePinned
+    public event Action? ToggleDashboardRequested;
+    public event Action? OpenWikiRequested;
+    public event Action? OpenTradeBrowserRequested;
+    public event Action? EscapeRequested;
+    public event Action? HideoutRequested;
+
+    public NativeOverlayHooks()
+    {
+        _hookDelegate = HookCallback;
+        _mouseHookDelegate = MouseHookCallback;
+    }
+
+    public void Install()
+    {
+        using var curProcess = Process.GetCurrentProcess();
+        using var curModule = curProcess.MainModule;
+        var modHandle = GetModuleHandle(curModule?.ModuleName);
+
+        if (_hookHandle == IntPtr.Zero)
+            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookDelegate, modHandle, 0);
+
+        if (_mouseHookHandle == IntPtr.Zero)
+            _mouseHookHandle = SetWindowsHookExMouse(WH_MOUSE_LL, _mouseHookDelegate, modHandle, 0);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookEx", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookExMouse(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0)
+        {
+            var msg = (int)wParam;
+            var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            var vk = (int)info.vkCode;
+            var isKeyDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            var isKeyUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+            var isInjected = (info.flags & LLKHF_INJECTED) != 0 || info.dwExtraInfo == InjectedTag;
+
+            var fg = GetForegroundWindow();
+            if (fg != _lastForegroundHwnd)
+            {
+                _lastForegroundHwnd = fg;
+                _repeatGuard.Reset();
+                ReconcileModifierStatesFromOs();
+            }
+
+            if (!isInjected && (isKeyDown || isKeyUp))
+            {
+                switch (vk)
+                {
+                    case VK_LCONTROL:
+                        _physicalLCtrlDown = isKeyDown;
+                        break;
+                    case VK_RCONTROL:
+                        _physicalRCtrlDown = isKeyDown;
+                        break;
+                    case VK_CONTROL:
+                        if (!isKeyDown)
+                        {
+                            _physicalLCtrlDown = false;
+                            _physicalRCtrlDown = false;
+                        }
+                        else
+                        {
+                            _physicalLCtrlDown = true;
+                        }
+                        break;
+                    case VK_LMENU:
+                        _physicalLAltDown = isKeyDown;
+                        break;
+                    case VK_RMENU:
+                        _physicalRAltDown = isKeyDown;
+                        break;
+                    case VK_MENU:
+                        if (!isKeyDown)
+                        {
+                            _physicalLAltDown = false;
+                            _physicalRAltDown = false;
+                        }
+                        else
+                        {
+                            _physicalLAltDown = true;
+                        }
+                        break;
+                    case VK_LSHIFT:
+                        _physicalLShiftDown = isKeyDown;
+                        break;
+                    case VK_RSHIFT:
+                        _physicalRShiftDown = isKeyDown;
+                        break;
+                    case VK_SHIFT:
+                        if (!isKeyDown)
+                        {
+                            _physicalLShiftDown = false;
+                            _physicalRShiftDown = false;
+                        }
+                        else
+                        {
+                            _physicalLShiftDown = true;
+                        }
+                        break;
+                }
+            }
+
+            if (!isInjected && vk is VK_D or VK_SPACE or VK_W or VK_T or VK_ESCAPE or VK_F5)
+            {
+                if (isKeyUp)
+                {
+                    _repeatGuard.TryBeginPress(vk, isKeyDown: false);
+                }
+                else if (isKeyDown)
+                {
+                    var ctrl = IsCtrlPhysicallyHeld();
+                    var alt = IsAltPhysicallyHeld();
+                    var shift = IsShiftPhysicallyHeld();
+
+                    if (vk == VK_D && ctrl && alt && !shift)
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PriceCheckTriggered?.Invoke(true));
+                        return (IntPtr)1;
+                    }
+
+                    if (vk == VK_D && ctrl && !alt && !shift)
+                    {
+                        if (IsPoe2Foreground() || AllowCtrlDOutsideGame())
+                        {
+                            if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PriceCheckTriggered?.Invoke(false));
+                            return (IntPtr)1;
+                        }
+                    }
+
+                    if (vk == VK_SPACE && shift && !ctrl && !alt)
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => ToggleDashboardRequested?.Invoke());
+                        return (IntPtr)1;
+                    }
+
+                    if (vk == VK_W && alt && !ctrl && !shift && (IsOverlayOpen() || IsPoe2Foreground()))
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => OpenWikiRequested?.Invoke());
+                        return (IntPtr)1;
+                    }
+
+                    if (vk == VK_T && alt && !ctrl && !shift && IsOverlayOpen())
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => OpenTradeBrowserRequested?.Invoke());
+                        return (IntPtr)1;
+                    }
+
+                    if (vk == VK_ESCAPE && !ctrl && !alt && !shift && IsOverlayOpen() && !IsOverlayPinned())
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => EscapeRequested?.Invoke());
+                        return (IntPtr)1;
+                    }
+
+                    if (vk == VK_F5 && !ctrl && !alt && !shift && EnableHideoutCommand() && IsPoe2Foreground() && !IsOverlayOpen())
+                    {
+                        if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => HideoutRequested?.Invoke());
+                        return (IntPtr)1;
+                    }
+                }
+            }
+        }
+
+        return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+    }
+
+    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && (int)wParam == WM_MOUSEWHEEL && EnableCtrlWheelStashScroll() && !IsOverlayOpen())
+        {
+            if (IsCtrlPhysicallyHeld() && IsPoe2Foreground())
+            {
+                var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var delta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
+                if (delta != 0)
+                {
+                    var key = (ushort)(delta > 0 ? VK_LEFT : VK_RIGHT);
+                    _ = SendInput(2, [MakeKeyInput(key, false, extended: true), MakeKeyInput(key, true, extended: true)], Marshal.SizeOf<INPUT>());
+                    return (IntPtr)1;
+                }
+            }
+        }
+
+        return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+    }
+
+    public static bool IsPoe2Foreground()
+    {
+        try
+        {
+            var hWnd = GetForegroundWindow();
+            if (hWnd == IntPtr.Zero)
+                return false;
+
+            _ = GetWindowThreadProcessId(hWnd, out var pid);
+            if (pid == 0)
+                return false;
+
+            using var proc = Process.GetProcessById((int)pid);
+            var name = proc.ProcessName;
+            return name.StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static POINT GetCursorScreenPosition()
+    {
+        GetCursorPos(out var pt);
+        return pt;
+    }
+
+    public sealed record CopyAttemptResult(bool InGame, bool CopiedFresh, string? Text);
+
+    public async Task<CopyAttemptResult> CopyItemFromGameOrClipboardAsync(bool fromGameOnly)
+    {
+        var inGame = IsPoe2Foreground();
+        if (!inGame)
+        {
+            if (fromGameOnly)
+                return new CopyAttemptResult(false, false, null);
+            return new CopyAttemptResult(false, true, ReadClipboardTextSafe());
+        }
+
+        // Re-evaluate live physical Ctrl/Alt/Shift right before SendInput (after any overlay hide delay)
+        ReconcileModifierStatesFromOs();
+        var plan = ClipboardCopyPlan.Create(
+            physicalCtrlHeld: IsCtrlPhysicallyHeld(),
+            physicalAltHeld: IsAltPhysicallyHeld(),
+            physicalShiftHeld: IsShiftPhysicallyHeld());
+
+        // Release Alt / Shift cleanly BEFORE copying so PoE 2 never receives Alt+Ctrl+C or Shift+Ctrl+C
+        var modReleases = new List<INPUT>(4);
+        if (plan.ReleaseAlt)
+        {
+            modReleases.Add(MakeKeyInput(VK_LMENU, keyUp: true));
+            modReleases.Add(MakeKeyInput(VK_RMENU, keyUp: true, extended: true));
+        }
+        if (plan.ReleaseShift)
+        {
+            modReleases.Add(MakeKeyInput(VK_LSHIFT, keyUp: true));
+            modReleases.Add(MakeKeyInput(VK_RSHIFT, keyUp: true));
+        }
+        if (modReleases.Count > 0)
+        {
+            _ = SendInput((uint)modReleases.Count, modReleases.ToArray(), Marshal.SizeOf<INPUT>());
+            await Task.Delay(12);
+        }
+
+        // Re-check live physical Ctrl state immediately before injecting Ctrl+C
+        ReconcileModifierStatesFromOs();
+        plan = ClipboardCopyPlan.Create(
+            physicalCtrlHeld: IsCtrlPhysicallyHeld(),
+            physicalAltHeld: false,
+            physicalShiftHeld: false);
+
+        var seqBefore = GetClipboardSequenceNumber();
+        var injectedCtrlDown = false;
+
+        try
+        {
+            if (plan.InjectCtrlDown)
+            {
+                _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: false)], Marshal.SizeOf<INPUT>());
+                injectedCtrlDown = true;
+                await Task.Delay(10);
+            }
+
+            _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: false)], Marshal.SizeOf<INPUT>());
+            await Task.Delay(26);
+
+            _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: true)], Marshal.SizeOf<INPUT>());
+            await Task.Delay(6);
+        }
+        finally
+        {
+            if (injectedCtrlDown && plan.InjectCtrlUp)
+                _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
+        }
+
+        var sw = Stopwatch.StartNew();
+        var copiedFresh = false;
+        while (sw.ElapsedMilliseconds < 320)
+        {
+            if (GetClipboardSequenceNumber() != seqBefore)
+            {
+                copiedFresh = true;
+                break;
+            }
+            await Task.Delay(4);
+        }
+
+        if (!copiedFresh)
+        {
+            // Never return a stale previous clipboard item when PoE 2 did not copy anything under cursor!
+            return new CopyAttemptResult(true, false, null);
+        }
+
+        await Task.Delay(6);
+        return new CopyAttemptResult(true, true, ReadClipboardTextSafe());
+    }
+
+    public static bool TryGetForegroundWindowBounds(out System.Drawing.Rectangle bounds)
+    {
+        bounds = System.Drawing.Rectangle.Empty;
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        if (GetClientRect(hwnd, out var client))
+        {
+            var pt = new POINT { X = client.Left, Y = client.Top };
+            if (ClientToScreen(hwnd, ref pt) && client.Right - client.Left > 0 && client.Bottom - client.Top > 0)
+            {
+                bounds = new System.Drawing.Rectangle(pt.X, pt.Y, client.Right - client.Left, client.Bottom - client.Top);
+                return true;
+            }
+        }
+
+        if (GetWindowRect(hwnd, out var win) && win.Right - win.Left > 0 && win.Bottom - win.Top > 0)
+        {
+            bounds = new System.Drawing.Rectangle(win.Left, win.Top, win.Right - win.Left, win.Bottom - win.Top);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static string? ReadClipboardTextSafe()
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                if (System.Windows.Clipboard.ContainsText())
+                    return System.Windows.Clipboard.GetText();
+                return null;
+            }
+            catch
+            {
+                Thread.Sleep(5);
+            }
+        }
+        return null;
+    }
+
+    public static void ApplyToolWindowStyle(Window window, bool noActivate, bool clickThrough = false)
+    {
+        var helper = new WindowInteropHelper(window);
+        if (helper.Handle == IntPtr.Zero)
+            return;
+
+        var exStyle = GetWindowLong(helper.Handle, GWL_EXSTYLE);
+        exStyle |= WS_EX_TOOLWINDOW;
+        if (noActivate)
+            exStyle |= WS_EX_NOACTIVATE;
+        else
+            exStyle &= ~WS_EX_NOACTIVATE;
+
+        if (clickThrough)
+            exStyle |= WS_EX_TRANSPARENT;
+        else
+            exStyle &= ~WS_EX_TRANSPARENT;
+
+        _ = SetWindowLong(helper.Handle, GWL_EXSTYLE, exStyle);
+    }
+
+    public static bool IsAnyMouseButtonDown() =>
+        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
+        (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 ||
+        (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
+
+    private void ReconcileModifierStatesFromOs()
+    {
+        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0)
+        {
+            _physicalLCtrlDown = false;
+            _physicalRCtrlDown = false;
+        }
+        else
+        {
+            if ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0) _physicalLCtrlDown = true;
+            else _physicalLCtrlDown = false;
+
+            if ((GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0) _physicalRCtrlDown = true;
+            else _physicalRCtrlDown = false;
+        }
+
+        if ((GetAsyncKeyState(VK_MENU) & 0x8000) == 0)
+        {
+            _physicalLAltDown = false;
+            _physicalRAltDown = false;
+        }
+        else
+        {
+            if ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0) _physicalLAltDown = true;
+            else _physicalLAltDown = false;
+
+            if ((GetAsyncKeyState(VK_RMENU) & 0x8000) != 0) _physicalRAltDown = true;
+            else _physicalRAltDown = false;
+        }
+
+        if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0)
+        {
+            _physicalLShiftDown = false;
+            _physicalRShiftDown = false;
+        }
+        else
+        {
+            if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0) _physicalLShiftDown = true;
+            else _physicalLShiftDown = false;
+
+            if ((GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0) _physicalRShiftDown = true;
+            else _physicalRShiftDown = false;
+        }
+    }
+
+    public bool IsAnyModifierDown()
+    {
+        ReconcileModifierStatesFromOs();
+        return IsCtrlPhysicallyHeld() || IsAltPhysicallyHeld() || IsShiftPhysicallyHeld();
+    }
+
+    public static bool IsAnyGameplayKeyDown()
+    {
+        if ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
+        {
+            return true;
+        }
+
+        // Check alphanumeric skill/flask/WASD keys (0-9, A-Z)
+        for (var vk = 0x30; vk <= 0x5A; vk++)
+        {
+            if (vk is >= 0x3A and <= 0x40)
+                continue;
+            if ((GetAsyncKeyState(vk) & 0x8000) != 0)
+                return true;
+        }
+
+        return false;
+    }
+
+    public bool IsCtrlPhysicallyHeld() =>
+        (_physicalLCtrlDown || _physicalRCtrlDown || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) &&
+        ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
+
+    public bool IsAltPhysicallyHeld() =>
+        _physicalLAltDown || _physicalRAltDown || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+
+    public bool IsShiftPhysicallyHeld() =>
+        _physicalLShiftDown || _physicalRShiftDown || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+
+    public async Task SendChatCommandToGameAsync(string command)
+    {
+        if (!IsPoe2Foreground() || string.IsNullOrWhiteSpace(command))
+            return;
+
+        _ = SendInput(2, [MakeKeyInput(VK_RETURN, false), MakeKeyInput(VK_RETURN, true)], Marshal.SizeOf<INPUT>());
+        await Task.Delay(25);
+
+        var inputs = new List<INPUT>(command.Length * 2 + 2);
+        foreach (var ch in command)
+        {
+            inputs.Add(MakeUnicodeInput(ch, false));
+            inputs.Add(MakeUnicodeInput(ch, true));
+        }
+        inputs.Add(MakeKeyInput(VK_RETURN, false));
+        inputs.Add(MakeKeyInput(VK_RETURN, true));
+
+        _ = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+    }
+
+    private static INPUT MakeUnicodeInput(char ch, bool keyUp) => new()
+    {
+        type = INPUT_KEYBOARD,
+        u = new InputUnion
+        {
+            ki = new KEYBDINPUT
+            {
+                wVk = 0,
+                wScan = ch,
+                dwFlags = KEYEVENTF_UNICODE | (keyUp ? KEYEVENTF_KEYUP : 0u),
+                time = 0,
+                dwExtraInfo = InjectedTag
+            }
+        }
+    };
+
+    private static INPUT MakeKeyInput(ushort vk, bool keyUp, bool extended = false)
+    {
+        var flags = keyUp ? KEYEVENTF_KEYUP : 0u;
+        if (extended)
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        var scan = (ushort)MapVirtualKey(vk, MAPVK_VK_TO_VSC);
+
+        return new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            u = new InputUnion
+            {
+                ki = new KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = scan,
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = InjectedTag
+                }
+            }
+        };
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        if (_hookHandle != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(_hookHandle);
+            _hookHandle = IntPtr.Zero;
+        }
+        if (_mouseHookHandle != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(_mouseHookHandle);
+            _mouseHookHandle = IntPtr.Zero;
+        }
+    }
+}

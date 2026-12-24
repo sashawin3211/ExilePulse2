@@ -1,0 +1,693 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using ExilePulse2.App.Themes;
+using ExilePulse2.Core.Models;
+using ExilePulse2.Core.Services;
+
+namespace ExilePulse2.App.ViewModels;
+
+public sealed class NinjaQuoteRowVm
+{
+    public NinjaItemQuote Model { get; }
+    public NinjaQuoteRowVm(NinjaItemQuote q) => Model = q;
+    public string Name => Model.Name;
+    public string Category => Model.Category;
+    public string ExaltStr => $"{Model.ExaltedValue:0.##} ex";
+    public string DivineStr => $"{Model.DivineValue:0.####} div";
+    public string VolumeStr => $"{Model.VolumeDivine:0.#} div";
+    public string Change7dStr => $"{(Model.Change7dPct >= 0 ? "+" : "")}{Model.Change7dPct:0.#}%";
+}
+
+public sealed record CurrencyFilterOptionVm(string? Value, string Label);
+
+public sealed class DashboardViewModel : ObservableBase
+{
+    private readonly AppConfig _config;
+    private readonly string _configPath;
+    private readonly TradeMetadataService _metadata;
+    private readonly PoeNinjaExchangeService _ninja;
+    private readonly Action<string> _onTestItemInOverlay;
+    private readonly GitHubUpdateService _updateService;
+    private readonly Action? _onAppShutdownRequested;
+    private readonly bool _isInitializing = true;
+
+    public DashboardViewModel(
+        AppConfig config,
+        string configPath,
+        TradeMetadataService metadata,
+        PoeNinjaExchangeService ninja,
+        Action<string> onTestItemInOverlay,
+        GitHubUpdateService? updateService = null,
+        Action? onAppShutdownRequested = null)
+    {
+        _config = config;
+        _configPath = configPath;
+        _metadata = metadata;
+        _ninja = ninja;
+        _onTestItemInOverlay = onTestItemInOverlay;
+        _updateService = updateService ?? new GitHubUpdateService();
+        _onAppShutdownRequested = onAppShutdownRequested;
+
+        League = _config.League;
+        ListingStatus = StatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "available";
+        MinRollPct = (int)Math.Round(_config.DefaultMinRollRatio * 100);
+        CoreCurrency = string.IsNullOrWhiteSpace(_config.CoreCurrency) ? "exalted" : _config.CoreCurrency;
+        SelectedDefaultCurrencyOption = DefaultCurrencyOptions.FirstOrDefault(o =>
+            string.Equals(o.Value, _config.DefaultCurrencyFilter, StringComparison.OrdinalIgnoreCase)) ?? DefaultCurrencyOptions[0];
+        SmartInitialSearch = _config.SmartInitialSearch;
+        LockedInitialSearch = _config.LockedInitialSearch;
+        DefaultAllModsSelected = _config.DefaultAllModsSelected;
+        AlwaysShowModTiers = _config.AlwaysShowModTiers;
+        ActivateStockFilter = _config.ActivateStockFilter;
+        CollapseByAccount = _config.CollapseListingsByAccount;
+        SearchByCategorySlotForRares = _config.SearchByCategorySlotForRares;
+        AllowCtrlDOutsideGame = _config.AllowCtrlDOutsideGame;
+        EnableCtrlWheelStashScroll = _config.EnableCtrlWheelStashScroll;
+        EnableHideoutCommand = _config.EnableHideoutCommand;
+        EnableMapCheckCard = _config.EnableMapCheckCard;
+        KeepOverlayWhileCtrlHeld = _config.KeepOverlayWhileCtrlHeld;
+        UiScale = Math.Clamp(_config.UiScale, 1.0, 2.5);
+        PoeSessId = _config.PoeSessId;
+        UpdateGitHubRepo = string.IsNullOrWhiteSpace(_config.UpdateGitHubRepo) ? "sashawin3211/ExilePulse2" : _config.UpdateGitHubRepo;
+        AutoCheckUpdatesOnStartup = _config.AutoCheckUpdatesOnStartup;
+        AutoInstallUpdatesOnStartup = _config.AutoInstallUpdatesOnStartup;
+
+        RefreshNinjaCommand = new RelayCommand(() => _ = RefreshNinjaAsync(true));
+        ReloadMetadataCommand = new RelayCommand(() => _ = ReloadMetadataAsync());
+        SaveSettingsCommand = new RelayCommand(SaveSettings);
+        RunSandboxCommand = new RelayCommand(() => _onTestItemInOverlay(SandboxText));
+        CheckUpdatesCommand = new RelayCommand(() => _ = CheckForUpdatesAsync(manual: true), () => !IsUpdateBusy);
+        InstallUpdateCommand = new RelayCommand(() => _ = DownloadAndInstallUpdateAsync(), () => HasUpdateAvailable && !IsUpdateBusy);
+
+        PresetUniqueCommand = new RelayCommand(() => LoadPresetAndRun(SampleUniqueAstramentis));
+        PresetWeaponCommand = new RelayCommand(() => LoadPresetAndRun(SampleRareQuarterstaff));
+        PresetHelmetCommand = new RelayCommand(() => LoadPresetAndRun(SampleRareHelmet));
+        PresetRuneCommand = new RelayCommand(() => LoadPresetAndRun(SampleIronRune));
+        PresetRuAmuletCommand = new RelayCommand(() => LoadPresetAndRun(SampleRuAmulet));
+        ToggleAppleThemeCommand = new RelayCommand(() => ToggleAppleThemeRequested?.Invoke());
+        SelectTab0Command = new RelayCommand(() => SelectedTabIndex = 0);
+        SelectTab1Command = new RelayCommand(() => SelectedTabIndex = 1);
+        SelectTab2Command = new RelayCommand(() => SelectedTabIndex = 2);
+        SelectTab3Command = new RelayCommand(() => SelectedTabIndex = 3);
+
+        ReopenHistoryCommand = new RelayCommand(p =>
+        {
+            if (p is HistoryEntry h)
+                _onTestItemInOverlay(h.RawClipboardText);
+        });
+
+        SandboxText = SampleRareQuarterstaff;
+        _isInitializing = false;
+    }
+
+    public ObservableCollection<string> AvailableLeagues { get; } = new(["Conquerors of Wraeclast", "HC Conquerors of Wraeclast", "Standard", "Hardcore"]);
+    public ObservableCollection<string> StatusOptions { get; } = new(["available", "securable", "online", "any"]);
+    public ObservableCollection<string> CoreCurrencyOptions { get; } = new(["exalted", "chaos"]);
+    public ObservableCollection<CurrencyFilterOptionVm> DefaultCurrencyOptions { get; } = new(
+    [
+        new CurrencyFilterOptionVm(null, "Любая (Any)"),
+        new CurrencyFilterOptionVm("exalted", "Exalted Orb"),
+        new CurrencyFilterOptionVm("chaos", "Chaos Orb"),
+        new CurrencyFilterOptionVm("divine", "Divine Orb"),
+        new CurrencyFilterOptionVm("exalted_divine", "Exalted / Divine")
+    ]);
+
+    public ObservableCollection<NinjaQuoteRowVm> FilteredQuotes { get; } = new();
+    public ObservableCollection<HistoryEntry> History { get; } = new();
+
+    private int _selectedTabIndex;
+    public int SelectedTabIndex
+    {
+        get => _selectedTabIndex;
+        set
+        {
+            if (SetProperty(ref _selectedTabIndex, value))
+            {
+                OnPropertyChanged(nameof(IsTab0));
+                OnPropertyChanged(nameof(IsTab1));
+                OnPropertyChanged(nameof(IsTab2));
+                OnPropertyChanged(nameof(IsTab3));
+            }
+        }
+    }
+
+    public bool IsTab0 => SelectedTabIndex == 0;
+    public bool IsTab1 => SelectedTabIndex == 1;
+    public bool IsTab2 => SelectedTabIndex == 2;
+    public bool IsTab3 => SelectedTabIndex == 3;
+
+    public bool IsLightTheme => AppleThemeManager.IsLight;
+    public event Action? ToggleAppleThemeRequested;
+    public RelayCommand ToggleAppleThemeCommand { get; }
+    public RelayCommand SelectTab0Command { get; }
+    public RelayCommand SelectTab1Command { get; }
+    public RelayCommand SelectTab2Command { get; }
+    public RelayCommand SelectTab3Command { get; }
+
+    public void RefreshThemeState()
+    {
+        OnPropertyChanged(nameof(IsLightTheme));
+    }
+
+    private string _metadataStatus = "Загрузка статов Trade2 и курсов poe.ninja...";
+    public string MetadataStatus { get => _metadataStatus; set => SetProperty(ref _metadataStatus, value); }
+
+    private string _rateBanner = "1 Divine ≈ 250 Exalted";
+    public string RateBanner { get => _rateBanner; set => SetProperty(ref _rateBanner, value); }
+
+    private string _economySearchQuery = string.Empty;
+    public string EconomySearchQuery
+    {
+        get => _economySearchQuery;
+        set { if (SetProperty(ref _economySearchQuery, value)) RebuildFilteredQuotes(); }
+    }
+
+    private string _sandboxText = string.Empty;
+    public string SandboxText { get => _sandboxText; set => SetProperty(ref _sandboxText, value); }
+
+    private string _league = "Conquerors of Wraeclast";
+    public string League
+    {
+        get => _league;
+        set { if (SetProperty(ref _league, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private string _listingStatus = "available";
+    public string ListingStatus
+    {
+        get => _listingStatus;
+        set { if (SetProperty(ref _listingStatus, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private string _coreCurrency = "exalted";
+    public string CoreCurrency
+    {
+        get => _coreCurrency;
+        set { if (SetProperty(ref _coreCurrency, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private CurrencyFilterOptionVm _selectedDefaultCurrencyOption = null!;
+    public CurrencyFilterOptionVm SelectedDefaultCurrencyOption
+    {
+        get => _selectedDefaultCurrencyOption;
+        set { if (SetProperty(ref _selectedDefaultCurrencyOption, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private int _minRollPct = 85;
+    public int MinRollPct
+    {
+        get => _minRollPct;
+        set { if (SetProperty(ref _minRollPct, Math.Clamp(value, 50, 100)) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _smartInitialSearch = true;
+    public bool SmartInitialSearch
+    {
+        get => _smartInitialSearch;
+        set { if (SetProperty(ref _smartInitialSearch, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _lockedInitialSearch = true;
+    public bool LockedInitialSearch
+    {
+        get => _lockedInitialSearch;
+        set { if (SetProperty(ref _lockedInitialSearch, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _defaultAllModsSelected;
+    public bool DefaultAllModsSelected
+    {
+        get => _defaultAllModsSelected;
+        set { if (SetProperty(ref _defaultAllModsSelected, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _alwaysShowModTiers = true;
+    public bool AlwaysShowModTiers
+    {
+        get => _alwaysShowModTiers;
+        set { if (SetProperty(ref _alwaysShowModTiers, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _activateStockFilter;
+    public bool ActivateStockFilter
+    {
+        get => _activateStockFilter;
+        set { if (SetProperty(ref _activateStockFilter, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _collapseByAccount = true;
+    public bool CollapseByAccount
+    {
+        get => _collapseByAccount;
+        set { if (SetProperty(ref _collapseByAccount, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _searchByCategorySlotForRares = true;
+    public bool SearchByCategorySlotForRares
+    {
+        get => _searchByCategorySlotForRares;
+        set { if (SetProperty(ref _searchByCategorySlotForRares, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _allowCtrlDOutsideGame;
+    public bool AllowCtrlDOutsideGame
+    {
+        get => _allowCtrlDOutsideGame;
+        set { if (SetProperty(ref _allowCtrlDOutsideGame, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _enableCtrlWheelStashScroll = true;
+    public bool EnableCtrlWheelStashScroll
+    {
+        get => _enableCtrlWheelStashScroll;
+        set { if (SetProperty(ref _enableCtrlWheelStashScroll, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _enableHideoutCommand = true;
+    public bool EnableHideoutCommand
+    {
+        get => _enableHideoutCommand;
+        set { if (SetProperty(ref _enableHideoutCommand, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _enableMapCheckCard = true;
+    public bool EnableMapCheckCard
+    {
+        get => _enableMapCheckCard;
+        set { if (SetProperty(ref _enableMapCheckCard, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _keepOverlayWhileCtrlHeld = true;
+    public bool KeepOverlayWhileCtrlHeld
+    {
+        get => _keepOverlayWhileCtrlHeld;
+        set { if (SetProperty(ref _keepOverlayWhileCtrlHeld, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private double _uiScale = 2.0;
+    public double UiScale
+    {
+        get => _uiScale;
+        set
+        {
+            var clamped = Math.Round(Math.Clamp(value, 1.0, 2.5), 2);
+            if (SetProperty(ref _uiScale, clamped))
+            {
+                OnPropertyChanged(nameof(UiScalePctText));
+                OnPropertyChanged(nameof(WindowWidth));
+                OnPropertyChanged(nameof(WindowHeight));
+                if (!_isInitializing)
+                    ApplyLiveSettingsToConfig(saveToDisk: true);
+            }
+        }
+    }
+
+    public string UiScalePctText => $" {Math.Round(UiScale * 100)}%";
+
+    public double WindowWidth
+    {
+        get
+        {
+            var desired = Math.Round(860.0 * UiScale);
+            var workW = SystemParameters.WorkArea.Width;
+            return workW > 100 ? Math.Min(desired, Math.Max(700.0, workW - 24.0)) : desired;
+        }
+    }
+
+    public double WindowHeight
+    {
+        get
+        {
+            var desired = Math.Round(610.0 * UiScale);
+            var workH = SystemParameters.WorkArea.Height;
+            return workH > 100 ? Math.Min(desired, Math.Max(480.0, workH - 24.0)) : desired;
+        }
+    }
+
+    private string _poeSessId = string.Empty;
+    public string PoeSessId { get => _poeSessId; set => SetProperty(ref _poeSessId, value); }
+
+    private string _settingsSavedToast = string.Empty;
+    public string SettingsSavedToast { get => _settingsSavedToast; set => SetProperty(ref _settingsSavedToast, value); }
+
+    // GitHub Auto-Update State
+    public string CurrentVersionText => $"v{GitHubUpdateService.GetCurrentVersion().ToString(3)}";
+
+    private string _updateGitHubRepo = "sashawin3211/ExilePulse2";
+    public string UpdateGitHubRepo
+    {
+        get => _updateGitHubRepo;
+        set { if (SetProperty(ref _updateGitHubRepo, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _autoCheckUpdatesOnStartup = true;
+    public bool AutoCheckUpdatesOnStartup
+    {
+        get => _autoCheckUpdatesOnStartup;
+        set { if (SetProperty(ref _autoCheckUpdatesOnStartup, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _autoInstallUpdatesOnStartup;
+    public bool AutoInstallUpdatesOnStartup
+    {
+        get => _autoInstallUpdatesOnStartup;
+        set { if (SetProperty(ref _autoInstallUpdatesOnStartup, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+    }
+
+    private bool _hasUpdateAvailable;
+    public bool HasUpdateAvailable
+    {
+        get => _hasUpdateAvailable;
+        set
+        {
+            if (SetProperty(ref _hasUpdateAvailable, value))
+                InstallUpdateCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private bool _isUpdateBusy;
+    public bool IsUpdateBusy
+    {
+        get => _isUpdateBusy;
+        set
+        {
+            if (SetProperty(ref _isUpdateBusy, value))
+            {
+                CheckUpdatesCommand.RaiseCanExecuteChanged();
+                InstallUpdateCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    private string _updateBannerText = string.Empty;
+    public string UpdateBannerText { get => _updateBannerText; set => SetProperty(ref _updateBannerText, value); }
+
+    private string _updateStatusText = "Автообновление через GitHub Releases";
+    public string UpdateStatusText { get => _updateStatusText; set => SetProperty(ref _updateStatusText, value); }
+
+    private string? _latestDownloadUrl;
+
+    public RelayCommand CheckUpdatesCommand { get; }
+    public RelayCommand InstallUpdateCommand { get; }
+    public RelayCommand RefreshNinjaCommand { get; }
+    public RelayCommand ReloadMetadataCommand { get; }
+    public RelayCommand SaveSettingsCommand { get; }
+    public RelayCommand RunSandboxCommand { get; }
+    public RelayCommand PresetUniqueCommand { get; }
+    public RelayCommand PresetWeaponCommand { get; }
+    public RelayCommand PresetHelmetCommand { get; }
+    public RelayCommand PresetRuneCommand { get; }
+    public RelayCommand PresetRuAmuletCommand { get; }
+    public RelayCommand ReopenHistoryCommand { get; }
+
+    public void OpenSettingsTab()
+    {
+        SelectedTabIndex = 3;
+    }
+
+    public void SyncFromLoadedServices()
+    {
+        if (_metadata.Leagues.Count > 0)
+        {
+            AvailableLeagues.Clear();
+            foreach (var l in _metadata.Leagues)
+                AvailableLeagues.Add(l.Id);
+            if (!AvailableLeagues.Contains(League))
+                League = AvailableLeagues[0];
+        }
+
+        var snap = _ninja.Snapshot;
+        var updatedText = snap.FetchedUtc != default
+            ? $" · обн. {snap.FetchedUtc.ToLocalTime():HH:mm}"
+            : string.Empty;
+        MetadataStatus = $"Готово · {_metadata.StatusSummary} · Курсов poe.ninja: {snap.AllQuotes.Count}{updatedText}";
+        RateBanner = $"1 Divine = {snap.ExaltedPerDivine:0.#} Exalted = {snap.ChaosPerDivine:0.#} Chaos";
+        RebuildFilteredQuotes();
+    }
+
+    public void AddHistory(HistoryEntry entry)
+    {
+        if (History.Count > 0 && History[0].Title == entry.Title && History[0].SummaryPrice == entry.SummaryPrice)
+            return;
+
+        History.Insert(0, entry);
+        while (History.Count > 25)
+            History.RemoveAt(History.Count - 1);
+    }
+
+    public async Task RefreshNinjaAsync(bool force)
+    {
+        MetadataStatus = "Обновление курсов poe.ninja PoE 2...";
+        await _ninja.RefreshAsync(League, forceRefresh: force);
+        SyncFromLoadedServices();
+    }
+
+    public async Task ReloadMetadataAsync()
+    {
+        MetadataStatus = "Перезагрузка базы статов Trade2...";
+        await _metadata.InitializeAsync(forceRefresh: true);
+        await _ninja.RefreshAsync(League, forceRefresh: true);
+        SyncFromLoadedServices();
+    }
+
+    private void ApplyLiveSettingsToConfig(bool saveToDisk)
+    {
+        var leagueChanged = !string.Equals(_config.League, League, StringComparison.Ordinal);
+        _config.League = League;
+        _config.ListingStatus = ListingStatus;
+        _config.DefaultMinRollRatio = MinRollPct / 100.0;
+        _config.CoreCurrency = CoreCurrency;
+        _config.DefaultCurrencyFilter = SelectedDefaultCurrencyOption?.Value;
+        _config.SmartInitialSearch = SmartInitialSearch;
+        _config.LockedInitialSearch = LockedInitialSearch;
+        _config.DefaultAllModsSelected = DefaultAllModsSelected;
+        _config.AlwaysShowModTiers = AlwaysShowModTiers;
+        _config.ActivateStockFilter = ActivateStockFilter;
+        _config.CollapseListingsByAccount = CollapseByAccount;
+        _config.SearchByCategorySlotForRares = SearchByCategorySlotForRares;
+        _config.AllowCtrlDOutsideGame = AllowCtrlDOutsideGame;
+        _config.AutoHoverPriceBadge = false; // Safety invariant: zero background Ctrl auto-spam
+        _config.EnableCtrlWheelStashScroll = EnableCtrlWheelStashScroll;
+        _config.EnableHideoutCommand = EnableHideoutCommand;
+        _config.EnableMapCheckCard = EnableMapCheckCard;
+        _config.KeepOverlayWhileCtrlHeld = KeepOverlayWhileCtrlHeld;
+        _config.UiScale = UiScale;
+        _config.UpdateGitHubRepo = string.IsNullOrWhiteSpace(UpdateGitHubRepo) ? "sashawin3211/ExilePulse2" : UpdateGitHubRepo.Trim();
+        _config.AutoCheckUpdatesOnStartup = AutoCheckUpdatesOnStartup;
+        _config.AutoInstallUpdatesOnStartup = AutoInstallUpdatesOnStartup;
+
+        if (saveToDisk)
+            _config.Save(_configPath);
+
+        if (leagueChanged)
+            _ = RefreshNinjaAsync(true);
+    }
+
+    public void SaveSettings()
+    {
+        ApplyLiveSettingsToConfig(saveToDisk: false);
+        _config.PoeSessId = PoeSessId;
+        _config.Save(_configPath);
+        SettingsSavedToast = $"Сохранено ({DateTime.Now:HH:mm:ss})";
+    }
+
+    public async Task<UpdateCheckResult> CheckForUpdatesAsync(bool manual)
+    {
+        if (IsUpdateBusy)
+            return new UpdateCheckResult { IsUpdateAvailable = HasUpdateAvailable };
+
+        IsUpdateBusy = true;
+        if (manual)
+            UpdateStatusText = "Проверка релизов на GitHub...";
+
+        try
+        {
+            var res = await _updateService.CheckForUpdateAsync(_config.UpdateGitHubRepo);
+            if (!string.IsNullOrEmpty(res.ErrorMessage))
+            {
+                HasUpdateAvailable = false;
+                _latestDownloadUrl = null;
+                UpdateStatusText = res.ErrorMessage;
+                return res;
+            }
+
+            if (res.IsUpdateAvailable && !string.IsNullOrEmpty(res.DownloadUrl))
+            {
+                HasUpdateAvailable = true;
+                _latestDownloadUrl = res.DownloadUrl;
+                UpdateBannerText = res.LatestTag;
+                var mb = res.AssetSizeBytes > 0 ? $" ({res.AssetSizeBytes / (1024.0 * 1024.0):0.1} МБ)" : string.Empty;
+                UpdateStatusText = $"Доступна новая версия {res.LatestTag}{mb}";
+            }
+            else
+            {
+                HasUpdateAvailable = false;
+                _latestDownloadUrl = null;
+                UpdateBannerText = string.Empty;
+                UpdateStatusText = $"Установлена актуальная версия ({CurrentVersionText})";
+            }
+
+            return res;
+        }
+        finally
+        {
+            IsUpdateBusy = false;
+        }
+    }
+
+    public async Task DownloadAndInstallUpdateAsync()
+    {
+        if (IsUpdateBusy || string.IsNullOrEmpty(_latestDownloadUrl))
+            return;
+
+        IsUpdateBusy = true;
+        UpdateStatusText = "Скачивание обновления 0%...";
+        UpdateBannerText = "0%";
+
+        try
+        {
+            var progress = new Progress<int>(pct =>
+            {
+                UpdateStatusText = $"Скачивание обновления {pct}%...";
+                UpdateBannerText = $"{pct}%";
+            });
+
+            var (tempRoot, stagedDir) = await _updateService.DownloadAndStageUpdateAsync(_latestDownloadUrl, progress);
+            UpdateStatusText = "Распаковано — перезапуск ExilePulse...";
+            var targetDir = AppDomain.CurrentDomain.BaseDirectory;
+            _updateService.LaunchUpdaterScriptAndShutdown(
+                tempRoot,
+                stagedDir,
+                targetDir,
+                () => _onAppShutdownRequested?.Invoke());
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"Ошибка обновления: {ex.Message}";
+            IsUpdateBusy = false;
+        }
+    }
+
+    private void RebuildFilteredQuotes()
+    {
+        FilteredQuotes.Clear();
+        var q = EconomySearchQuery.Trim();
+        var items = _ninja.Snapshot.AllQuotes
+            .Where(x => string.IsNullOrEmpty(q) ||
+                        x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        x.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Take(120);
+
+        foreach (var it in items)
+            FilteredQuotes.Add(new NinjaQuoteRowVm(it));
+    }
+
+    private void LoadPresetAndRun(string text)
+    {
+        SandboxText = text;
+        _onTestItemInOverlay(text);
+    }
+
+    private const string SampleUniqueAstramentis =
+        """
+        Item Class: Amulets
+        Rarity: Unique
+        Astramentis
+        Stellar Amulet
+        --------
+        Requirements:
+        Level: 20
+        --------
+        Item Level: 75
+        --------
+        +7 to all Attributes (implicit)
+        --------
+        +92 to all Attributes
+        -4 Physical Damage taken from Attack Hits
+        """;
+
+    private const string SampleRareQuarterstaff =
+        """
+        Item Class: Quarterstaves
+        Rarity: Rare
+        Storm Pillar
+        Gothic Quarterstaff
+        --------
+        Quality: +20% (augmented)
+        Physical Damage: 210-390 (augmented)
+        Elemental Damage: 45-92 (augmented)
+        Critical Hit Chance: 12.50% (augmented)
+        Attacks per Second: 1.68 (augmented)
+        --------
+        Requirements:
+        Level: 72
+        Dex: 105
+        Int: 105
+        --------
+        Sockets: S S
+        --------
+        Item Level: 82
+        --------
+        +15% to Critical Damage Bonus (rune)
+        --------
+        142% increased Physical Damage
+        Adds 24 to 48 Physical Damage
+        Adds 45 to 92 Lightning Damage
+        +3.50% to Critical Hit Chance
+        22% increased Attack Speed
+        +4 to Level of all Attack Skills
+        """;
+
+    private const string SampleRareHelmet =
+        """
+        Item Class: Helmets
+        Rarity: Rare
+        Crown of Ash
+        Kamasan Tiara
+        --------
+        Quality: +20% (augmented)
+        Energy Shield: 312 (augmented)
+        --------
+        Requirements:
+        Level: 75
+        Int: 128
+        --------
+        Item Level: 81
+        --------
+        +112 to maximum Energy Shield
+        78% increased Energy Shield
+        +88 to maximum Life
+        +38% to Fire Resistance
+        +41% to Cold Resistance
+        +24% increased Rarity of Items found
+        """;
+
+    private const string SampleIronRune =
+        """
+        Item Class: Socketable
+        Rarity: Currency
+        Greater Iron Rune
+        --------
+        Stack Size: 4/10
+        --------
+        Martial Weapon: 25% increased Physical Damage
+        Armour: 25% increased Armour, Evasion and Energy Shield
+        """;
+
+    private const string SampleRuAmulet =
+        """
+        Класс предмета: Амулеты
+        Редкость: Редкий
+        Сияние Предков
+        Амулет с янтарём
+        --------
+        Уровень предмета: 80
+        --------
+        +28 к силе (собственное)
+        --------
+        +42 к духу
+        +94 к максимуму здоровья
+        +38% к сопротивлению огню
+        +33% к сопротивлению холоду
+        """;
+}

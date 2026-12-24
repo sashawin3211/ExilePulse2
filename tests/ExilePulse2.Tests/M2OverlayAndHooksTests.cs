@@ -1,0 +1,817 @@
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using ExilePulse2.App;
+using ExilePulse2.App.Interop;
+using ExilePulse2.App.ViewModels;
+using ExilePulse2.Core.Models;
+using ExilePulse2.Core.Parsing;
+using ExilePulse2.Core.Services;
+using Xunit;
+
+namespace ExilePulse2.Tests;
+
+public sealed class M2OverlayAndHooksTests : IDisposable
+{
+    private readonly List<string> _tempDirs = new();
+
+    private string NewTempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "exilepulse2_m2test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        _tempDirs.Add(dir);
+        return dir;
+    }
+
+    public void Dispose()
+    {
+        foreach (var dir in _tempDirs)
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    private sealed class MockTradeHttpHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+
+        public MockTradeHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+        {
+            _responder = responder;
+        }
+
+        public List<string> RequestUrls { get; } = new();
+        public List<string> RequestBodies { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestUrls.Add(request.RequestUri?.ToString() ?? string.Empty);
+            RequestBodies.Add(request.Content != null ? await request.Content.ReadAsStringAsync(cancellationToken) : string.Empty);
+            return _responder(request);
+        }
+    }
+
+    private static (TradeMetadataService Meta, PoeNinjaExchangeService Ninja) CreateSeededServices(string dir)
+    {
+        File.WriteAllText(Path.Combine(dir, "leagues_en.json"),
+            """{"result":[{"id":"Conquerors of Wraeclast","realm":"poe2","text":"Conquerors of Wraeclast"}]}""");
+
+        File.WriteAllText(Path.Combine(dir, "static_en.json"),
+            """
+            {"result":[
+              {"id":"Currency","label":"Currency","entries":[
+                {"id":"exalted","text":"Exalted Orb","image":"/gen/image/ex.png"},
+                {"id":"chaos","text":"Chaos Orb","image":"/gen/image/ch.png"},
+                {"id":"divine","text":"Divine Orb","image":"/gen/image/div.png"},
+                {"id":"greater-iron-rune","text":"Greater Iron Rune","image":"/gen/image/gir.png"},
+                {"id":"soul-core-of-azcapa","text":"Soul Core of Azcapa","image":"/gen/image/sca.png"}
+              ]}
+            ]}
+            """);
+
+        File.WriteAllText(Path.Combine(dir, "items_en.json"),
+            """
+            {"result":[
+              {"id":"accessory","label":"Accessories","entries":[
+                {"type":"Diamond","text":"Pale Sovereign's Demand Diamond","name":"Pale Sovereign's Demand"},
+                {"type":"Amber Amulet"}
+              ]},
+              {"id":"gem","label":"Skill Gems","entries":[
+                {"type":"Rain of Blades"},
+                {"type":"Voltaic Barrier"}
+              ]}
+            ]}
+            """);
+
+        File.WriteAllText(Path.Combine(dir, "stats_en.json"),
+            """
+            {"result":[
+              {"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_3299347043","text":"# to maximum Life","type":"explicit"},
+                {"id":"explicit.stat_1867001943|7","text":"Grants Lesser Vitae Affinity","type":"explicit"},
+                {"id":"explicit.stat_3850797892|41","text":"Grants Moderate Enhancement Affinity","type":"explicit"},
+                {"id":"explicit.stat_111111","text":"#% increased Effect of Socketed Items","type":"explicit"},
+                {"id":"explicit.stat_2262736444","text":"Eldritch Battery","type":"explicit"}
+              ]},
+              {"id":"implicit","label":"Implicit","entries":[
+                {"id":"implicit.stat_3879011313","text":"Adds a Mirror of Delirium to a Map\n# use remaining","type":"implicit"}
+              ]},
+              {"id":"fractured","label":"Fractured","entries":[
+                {"id":"fractured.stat_3299347043","text":"# to maximum Life","type":"fractured"}
+              ]}
+            ]}
+            """);
+
+        var meta = new TradeMetadataService(dir);
+        meta.InitializeAsync().GetAwaiter().GetResult();
+
+        var snap = new NinjaExchangeSnapshot
+        {
+            League = "Conquerors of Wraeclast",
+            FetchedUtc = DateTime.UtcNow,
+            ExaltedPerDivine = 300.0,
+            ChaosPerDivine = 20.0,
+            AllQuotes =
+            [
+                new NinjaItemQuote { Id = "greater-iron-rune", Name = "Greater Iron Rune", Category = "Runes", DivineValue = 0.05, ExaltedValue = 15.0, ChaosValue = 1.0, Sparkline = [12, 14, 15] },
+                new NinjaItemQuote { Id = "soul-core-of-azcapa", Name = "Soul Core of Azcapa", Category = "SoulCores", DivineValue = 0.5, ExaltedValue = 150.0, ChaosValue = 10.0 },
+                new NinjaItemQuote { Id = "hawk-idol", Name = "Hawk Idol", Category = "Idols", DivineValue = 0.1, ExaltedValue = 30.0, ChaosValue = 2.0 },
+                new NinjaItemQuote { Id = "liquid-verisium", Name = "Liquid Verisium", Category = "Verisium", DivineValue = 0.5, ExaltedValue = 150.0, ChaosValue = 10.0 },
+                new NinjaItemQuote { Id = "rain-of-blades", Name = "Rain of Blades", Category = "LineageSupportGems", DivineValue = 2.0, ExaltedValue = 600.0, ChaosValue = 40.0 }
+            ]
+        };
+        File.WriteAllText(Path.Combine(dir, "ninja_poe2_v2_Conquerors of Wraeclast.json"), JsonSerializer.Serialize(snap));
+
+        var ninja = new PoeNinjaExchangeService(dir);
+        ninja.RefreshAsync("Conquerors of Wraeclast").GetAwaiter().GetResult();
+
+        return (meta, ninja);
+    }
+
+    private static string GetPoe2PriceCheckerRoot([CallerFilePath] string callerFile = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(callerFile)!, "..", ".."));
+
+    // =========================================================================
+    // 1. OverlayViewModel: Normal Delirium Tablet iLvl 80
+    // =========================================================================
+
+    [Fact]
+    public async Task OverlayVm_NormalDeliriumTablet_Ilvl80_SetsRarityNormal_Ilvl80_ExactUsesAndSubmitsCorrectSearch()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"tab_search_1","total":5,"result":["id1"]}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """
+                    {
+                      "result": [
+                        {
+                          "id": "id1",
+                          "listing": {
+                            "method": "psapi",
+                            "fee": 400,
+                            "indexed": "2026-12-23T08:00:00Z",
+                            "price": { "amount": 45, "currency": "exalted" },
+                            "account": { "name": "TabletSeller#1" }
+                          },
+                          "item": { "ilvl": 80, "implicitMods": [ { "description": "Adds a Mirror of Delirium to a Map\n10 uses remaining" } ] }
+                        }
+                      ]
+                    }
+                    """, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig(), meta, ninja, client, _ => { }, () => { });
+
+        const string tabletTxt =
+            """
+            Item Class: Tablets
+            Rarity: Normal
+            Delirium Tablet
+            --------
+            Item Level: 80
+            --------
+            Adds a Mirror of Delirium to a Map
+            10 uses remaining (implicit)
+            --------
+            Can be used in a personal Map Device to add modifiers to a Map.
+            """;
+
+        var item = Poe2ClipboardParser.Parse(tabletTxt, meta);
+        await vm.LoadItemAsync(item, forcePinned: true);
+
+        Assert.True(vm.ShowRarityPill);
+        Assert.True(vm.IsRarityPillActive);
+        Assert.Equal(RarityFilterOption.Normal, vm.RarityFilter);
+        Assert.Equal("Rarity: Normal", vm.RarityPillText);
+
+        Assert.True(vm.IlvlChip.IsVisible);
+        Assert.True(vm.IlvlChip.IsActive);
+        Assert.Equal(80, vm.IlvlChip.MinInt);
+
+        var modRow = Assert.Single(vm.Mods);
+        Assert.True(modRow.IsChecked);
+        Assert.Equal("10", modRow.FilterMinText);
+
+        // Verify exact Trade2 search payload sent by OverlayViewModel
+        Assert.Contains(handler.RequestUrls, u => u.Contains("/api/trade2/search/poe2/"));
+        var searchBody = handler.RequestBodies[0];
+        using var doc = JsonDocument.Parse(searchBody);
+        var q = doc.RootElement.GetProperty("query");
+        Assert.Equal("Delirium Tablet", q.GetProperty("type").GetString());
+        Assert.Equal(10, q.GetProperty("stats")[0].GetProperty("filters")[0].GetProperty("value").GetProperty("min").GetInt32());
+        var tf = q.GetProperty("filters").GetProperty("type_filters").GetProperty("filters");
+        Assert.Equal("normal", tf.GetProperty("rarity").GetProperty("option").GetString());
+        Assert.Equal(80, tf.GetProperty("ilvl").GetProperty("min").GetInt32());
+
+        Assert.Equal(5, vm.MatchedTotal);
+        Assert.Single(vm.Listings);
+        Assert.Equal("45 ex", vm.FloorPriceText);
+    }
+
+    // =========================================================================
+    // 2. OverlayViewModel: Pale Sovereign's Demand (Unscalable, Hidden Mods, Variant)
+    // =========================================================================
+
+    [Fact]
+    public async Task OverlayVm_PaleSovereignsDemand_ExposesUnscalable_TogglesHiddenMods_AndChecksVariants()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var handler = new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"id":"uniq1","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig(), meta, ninja, client, _ => { }, () => { });
+
+        const string paleTxt =
+            """
+            Item Class: Jewels
+            Rarity: Unique
+            Pale Sovereign's Demand
+            Diamond
+            --------
+            Item Level: 82
+            --------
+            Grants Lesser Vitae Affinity(...) — Unscalable Value
+            Grants Moderate Enhancement Affinity(...) — Unscalable Value
+            10(10-10)% increased Effect of Socketed Items
+            Eldritch Battery
+            --------
+            Her endeavours to halt the Waking Decay demanded blood.
+            """;
+
+        var item = Poe2ClipboardParser.Parse(paleTxt, meta);
+        await vm.LoadItemAsync(item, forcePinned: true);
+
+        Assert.Equal(4, vm.Mods.Count);
+        Assert.Equal(2, vm.HiddenModsCount);
+        Assert.True(vm.HasHiddenMods);
+        Assert.Contains("2", vm.ShowHiddenButtonText);
+
+        // VisibleMods shows only the 2 Unscalable Variant mods initially
+        Assert.Equal(2, vm.VisibleMods.Count);
+        Assert.All(vm.VisibleMods, m =>
+        {
+            Assert.True(m.IsUnscalable);
+            Assert.True(m.IsVariantTag);
+            Assert.Equal("VARIANT", m.DomainLabel);
+            Assert.True(m.IsChecked);
+        });
+
+        // Toggling ShowHiddenMods reveals only the 2 hidden fixed/non-variable stats
+        vm.ToggleShowHiddenModsCommand.Execute(null);
+        Assert.True(vm.ShowHiddenMods);
+        Assert.Equal(2, vm.VisibleMods.Count);
+        Assert.All(vm.VisibleMods, m => Assert.True(m.IsHiddenByDefault));
+
+        // Toggling back restores the 2 active variant mods
+        vm.ToggleShowHiddenModsCommand.Execute(null);
+        Assert.False(vm.ShowHiddenMods);
+        Assert.Equal(2, vm.VisibleMods.Count);
+    }
+
+    // =========================================================================
+    // 3. OverlayViewModel: [F] Fractured toggle on ModFilterItemVm
+    // =========================================================================
+
+    [Fact]
+    public async Task OverlayVm_ModRowFracturedToggle_FlipsDomainBetweenExplicitAndFractured()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var handler = new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"id":"frac1","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = false, LockedInitialSearch = false }, meta, ninja, client, _ => { }, () => { });
+
+        const string rareTxt =
+            """
+            Item Class: Amulets
+            Rarity: Rare
+            Glyph Heart
+            Amber Amulet
+            --------
+            Item Level: 82
+            --------
+            +105 to maximum Life (fractured)
+            """;
+
+        var item = Poe2ClipboardParser.Parse(rareTxt, meta);
+        await vm.LoadItemAsync(item, forcePinned: true);
+
+        var modRow = Assert.Single(vm.Mods);
+        Assert.True(modRow.CanToggleFractured);
+        Assert.True(modRow.IsOriginallyFractured);
+        Assert.False(modRow.IsFractured);
+        Assert.Equal("EXPLICIT", modRow.DomainLabel);
+        Assert.Equal("explicit.stat_3299347043", modRow.Model.MatchedStat?.Id);
+
+        // Toggle [F] ON
+        modRow.ToggleFracturedCommand.Execute(null);
+        Assert.True(modRow.IsFractured);
+        Assert.Equal(ModDomain.Fractured, modRow.Model.Domain);
+        Assert.Equal("FRACTURED", modRow.DomainLabel);
+        Assert.Equal("fractured.stat_3299347043", modRow.Model.MatchedStat?.Id);
+
+        // Toggle [F] OFF
+        modRow.ToggleFracturedCommand.Execute(null);
+        Assert.False(modRow.IsFractured);
+        Assert.Equal(ModDomain.Explicit, modRow.Model.Domain);
+        Assert.Equal("EXPLICIT", modRow.DomainLabel);
+        Assert.Equal("explicit.stat_3299347043", modRow.Model.MatchedStat?.Id);
+    }
+
+    // =========================================================================
+    // 4. OverlayViewModel: Runes, Soul Cores, Idols + Exchange Bulk Tabs
+    // =========================================================================
+
+    [Fact]
+    public async Task OverlayVm_Socketables_PopulateAugmentEffects_AndRunExchangeModeTabs()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        const string exchangeJson =
+            """
+            {
+              "id": "exch_rune_1",
+              "total": 12,
+              "result": {
+                "o1": {
+                  "id": "o1",
+                  "listing": {
+                    "indexed": "2026-12-23T08:00:00Z",
+                    "account": { "name": "ExSeller#1", "lastCharacterName": "ExChar", "online": {} },
+                    "offers": [ { "exchange": { "currency": "exalted", "amount": 15 }, "item": { "currency": "greater-iron-rune", "amount": 1, "stock": 10 } } ]
+                  }
+                },
+                "o2": {
+                  "id": "o2",
+                  "listing": {
+                    "indexed": "2026-12-23T08:05:00Z",
+                    "account": { "name": "ChSeller#2", "lastCharacterName": "ChChar", "online": { "status": "afk" } },
+                    "offers": [ { "exchange": { "currency": "chaos", "amount": 2 }, "item": { "currency": "greater-iron-rune", "amount": 2, "stock": 8 } } ]
+                  }
+                },
+                "o3": {
+                  "id": "o3",
+                  "listing": {
+                    "indexed": "2026-12-23T08:07:00Z",
+                    "account": { "name": "DivSeller#3", "lastCharacterName": "DivChar" },
+                    "offers": [ { "exchange": { "currency": "divine", "amount": 1 }, "item": { "currency": "greater-iron-rune", "amount": 20, "stock": 40 } } ]
+                  }
+                }
+              }
+            }
+            """;
+
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/api/trade2/exchange/poe2/", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(exchangeJson, Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"item_fallback","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig(), meta, ninja, client, _ => { }, () => { });
+
+        // 4a. Greater Iron Rune -> AugmentEffects + Exchange Bulk mode with Exalted / Chaos / Divine tabs
+        const string runeTxt =
+            """
+            Item Class: Socketable
+            Rarity: Currency
+            Greater Iron Rune
+            --------
+            Stack Size: 4/20
+            --------
+            Martial Weapon: 25% increased Physical Damage
+            Armour: 25% increased Armour, Evasion and Energy Shield
+            """;
+
+        var rune = Poe2ClipboardParser.Parse(runeTxt, meta);
+        Assert.True(rune.IsSocketable);
+        await vm.LoadItemAsync(rune, forcePinned: true);
+
+        Assert.True(vm.HasAugmentEffects);
+        Assert.Equal(2, vm.AugmentEffects.Count);
+        Assert.True(vm.CanUseExchangeMode);
+        Assert.True(vm.IsExchangeMode);
+        Assert.True(vm.ShowExchangeTable);
+        Assert.False(vm.ShowItemTradeTable);
+
+        Assert.Equal("Exalted (1)", vm.ExchangeExaltedTabLabel);
+        Assert.Equal("Chaos (1)", vm.ExchangeChaosTabLabel);
+        Assert.Equal("Divine (1)", vm.ExchangeDivineTabLabel);
+        Assert.Single(vm.ExchangeOffers);
+        Assert.Equal("15", vm.ExchangeOffers[0].UnitPriceText);
+
+        // Switch to Chaos and Divine tabs
+        vm.SelectExchangeChaosCommand.Execute(null);
+        Assert.True(vm.IsExchangeChaosSelected);
+        Assert.Equal("chaos / шт", vm.ExchangeRateColumnHeader);
+        Assert.Equal("ChChar", Assert.Single(vm.ExchangeOffers).SellerText);
+
+        vm.SelectExchangeDivineCommand.Execute(null);
+        Assert.True(vm.IsExchangeDivineSelected);
+        Assert.Equal("div / шт", vm.ExchangeRateColumnHeader);
+        Assert.Equal("DivChar", Assert.Single(vm.ExchangeOffers).SellerText);
+
+        // 4b. Soul Core of Azcapa -> IsSocketable + Exchange mode
+        const string soulCoreTxt =
+            """
+            Item Class: Socketable
+            Rarity: Currency
+            Soul Core of Azcapa
+            --------
+            Stack Size: 1/10
+            --------
+            Martial Weapon: +15 to Spirit
+            """;
+        var soulCore = Poe2ClipboardParser.Parse(soulCoreTxt, meta);
+        Assert.True(soulCore.IsSocketable);
+        await vm.LoadItemAsync(soulCore, forcePinned: true);
+        Assert.True(vm.HasAugmentEffects);
+        Assert.True(vm.CanUseExchangeMode);
+        Assert.True(vm.IsExchangeMode);
+
+        // 4c. Hawk Idol (missing StaticTradeTag) -> falls back to Item Trade mode cleanly without Exchange crash
+        const string hawkTxt =
+            """
+            Item Class: Socketable
+            Rarity: Currency
+            Hawk Idol
+            --------
+            Stack Size: 1/10
+            --------
+            Armour: 12% increased Evasion Rating
+            """;
+        var hawk = Poe2ClipboardParser.Parse(hawkTxt, meta);
+        Assert.True(hawk.IsSocketable);
+        await vm.LoadItemAsync(hawk, forcePinned: true);
+        Assert.True(vm.HasAugmentEffects);
+        Assert.False(vm.CanUseExchangeMode);
+        Assert.False(vm.IsExchangeMode);
+        Assert.True(vm.ShowItemTradeTable);
+    }
+
+    // =========================================================================
+    // 5. OverlayViewModel: Runeshape OCR panel + Gem pricing
+    // =========================================================================
+
+    [Fact]
+    public async Task OverlayVm_LoadRuneshapeScan_ResolvesGemsVerisiumForgemarksRunesCurrencyWithoutCrashing()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"gem_search","total":3,"result":["g1"]}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """
+                    {
+                      "result": [
+                        {
+                          "id": "g1",
+                          "listing": {
+                            "method": "psapi",
+                            "indexed": "2026-12-23T08:00:00Z",
+                            "price": { "amount": 90, "currency": "exalted" },
+                            "account": { "name": "GemSeller#1" }
+                          },
+                          "item": { "ilvl": 80 }
+                        }
+                      ]
+                    }
+                    """, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig(), meta, ninja, client, _ => { }, () => { });
+
+        var ocrLines = new[]
+        {
+            "Runeshape Combinations",
+            "Skill Level 20: Rain of Blades",   // priced via poe.ninja (600 ex / 2 div)
+            "Skill Level 20: Voltaic Barrier",  // priced via mocked Trade2 gem search (90 ex)
+            "1x Liquid Verisium",
+            "Forgemarks",
+            "Runes",
+            "Currency"
+        };
+
+        var scan = RuneshapeOcrParser.ParseOcrLines(ocrLines, ninja.Snapshot, knownGemNames: new[] { "Rain of Blades", "Voltaic Barrier" });
+        vm.LoadRuneshapeScan(scan, forcePinned: true);
+
+        Assert.True(vm.HasRuneshapeRows);
+        Assert.False(vm.HasNormalTradeUi);
+        Assert.Equal(6, vm.RuneshapeRows.Count);
+
+        // Allow background FetchRuneshapeGemPricesAsync to complete deterministically
+        for (var i = 0; i < 40; i++)
+        {
+            var rain = vm.RuneshapeRows.First(r => r.Model.GemName == "Rain of Blades");
+            var voltaic = vm.RuneshapeRows.First(r => r.Model.GemName == "Voltaic Barrier");
+            if (rain.Model.TotalExalted > 0 && voltaic.Model.TotalExalted > 0)
+                break;
+            await Task.Delay(25);
+        }
+
+        var rainRow = vm.RuneshapeRows.First(r => r.Model.GemName == "Rain of Blades");
+        Assert.Equal(600.0, rainRow.Model.TotalExalted);
+        Assert.True(rainRow.IsTopPick);
+
+        var voltaicRow = vm.RuneshapeRows.First(r => r.Model.GemName == "Voltaic Barrier");
+        Assert.Equal(90.0, voltaicRow.Model.TotalExalted);
+
+        Assert.Contains(vm.RuneshapeRows, r => r.Model.ItemName == "Liquid Verisium");
+        Assert.Contains(vm.RuneshapeRows, r => r.Model.IsSpecialNonCurrency && r.Model.ItemName == "Forgemarks");
+        Assert.Contains(vm.RuneshapeRows, r => r.Model.IsSpecialNonCurrency && r.Model.ItemName == "Runes");
+        Assert.Contains(vm.RuneshapeRows, r => r.Model.IsSpecialNonCurrency && r.Model.ItemName == "Currency");
+    }
+
+    // =========================================================================
+    // 6. DashboardViewModel & Zero Background Ctrl Auto-Spam Verification
+    // =========================================================================
+
+    [Fact]
+    public void DashboardVm_ClampsUiScaleAndWindowDimensions_AndExcludesOnlineLeagueStatus()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        var cfgPath = Path.Combine(dir, "settings.json");
+        var cfg = new AppConfig();
+
+        var vm = new DashboardViewModel(cfg, cfgPath, meta, ninja, _ => { });
+
+        // UiScale defaults to 2.0 and clamps to [1.0, 2.5]
+        Assert.Equal(2.0, vm.UiScale);
+        vm.UiScale = 0.25;
+        Assert.Equal(1.0, vm.UiScale);
+        vm.UiScale = 9.0;
+        Assert.Equal(2.5, vm.UiScale);
+        vm.UiScale = 2.0;
+
+        // Clamped within work area (and never overflows 1920x1080 when work area is <= 1080p)
+        var workArea = SystemParameters.WorkArea;
+        if (workArea.Width > 100 && workArea.Height > 100)
+        {
+            Assert.True(vm.WindowWidth <= Math.Max(700.0, workArea.Width - 24.0));
+            Assert.True(vm.WindowHeight <= Math.Max(480.0, workArea.Height - 24.0));
+        }
+
+        // StatusOptions: available, securable, online, any (NO onlineleague)
+        Assert.Equal(new[] { "available", "securable", "online", "any" }, vm.StatusOptions.ToArray());
+        Assert.DoesNotContain("onlineleague", vm.StatusOptions, StringComparer.OrdinalIgnoreCase);
+
+        // SaveSettings enforces AutoHoverPriceBadge = false
+        cfg.AutoHoverPriceBadge = true;
+        vm.SaveSettings();
+        Assert.False(cfg.AutoHoverPriceBadge);
+        var reloaded = AppConfig.Load(cfgPath);
+        Assert.False(reloaded.AutoHoverPriceBadge);
+    }
+
+    [Fact]
+    public void ZeroBackgroundCtrlAutoSpam_VerifiedViaReflectionAndSourceInspection()
+    {
+        // 1. Reflection checks on App, DashboardViewModel, and NativeOverlayHooks
+        var appFlags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        Assert.Null(typeof(ExilePulse2.App.App).GetField("_autoHoverTimer", appFlags));
+        Assert.Null(typeof(ExilePulse2.App.App).GetField("_trayAutoHoverItem", appFlags));
+        Assert.Null(typeof(ExilePulse2.App.App).GetMethod("AutoHoverTickAsync", appFlags));
+
+        Assert.Null(typeof(DashboardViewModel).GetProperty("AutoHoverPriceBadge"));
+        Assert.Null(typeof(DashboardViewModel).GetProperty("AutoHoverShowRareHint"));
+        Assert.Null(typeof(DashboardViewModel).GetProperty("AutoHoverDwellMs"));
+
+        var repeatGuardField = typeof(NativeOverlayHooks).GetField("_repeatGuard", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(repeatGuardField);
+        Assert.Equal(typeof(HotkeyRepeatGuard), repeatGuardField!.FieldType);
+
+        // 2. Source inspection on App.xaml.cs, DashboardWindow.xaml, NativeOverlayHooks.cs
+        var root = GetPoe2PriceCheckerRoot();
+        var appCs = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "App.xaml.cs"));
+        var dashXaml = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Views", "DashboardWindow.xaml"));
+        var hooksCs = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Interop", "NativeOverlayHooks.cs"));
+
+        Assert.DoesNotContain("_autoHoverTimer", appCs, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutoHoverTickAsync", appCs, StringComparison.Ordinal);
+        Assert.DoesNotContain("_trayAutoHoverItem", appCs, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("AutoHoverPriceBadge", dashXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutoHoverDwellMs", dashXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutoHoverShowRareHint", dashXaml, StringComparison.Ordinal);
+
+        Assert.Contains("HotkeyRepeatGuard", hooksCs, StringComparison.Ordinal);
+        Assert.Contains("ClipboardCopyPlan.Create", hooksCs, StringComparison.Ordinal);
+        Assert.Contains("IsCtrlPhysicallyHeld()", hooksCs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppleThemeManager_SwitchesDarkLiquidGlassAndLightAppleHig_AndPersistsInAppConfig()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        var cfgPath = Path.Combine(dir, "settings.json");
+
+        var cfg = new AppConfig();
+        Assert.Equal("dark", cfg.AppleTheme);
+
+        cfg.AppleTheme = "light";
+        cfg.Save(cfgPath);
+        var reloadedLight = AppConfig.Load(cfgPath);
+        Assert.Equal("light", reloadedLight.AppleTheme);
+
+        cfg.AppleTheme = "invalid-value";
+        cfg.Save(cfgPath);
+        var reloadedNormalized = AppConfig.Load(cfgPath);
+        Assert.Equal("dark", reloadedNormalized.AppleTheme);
+
+        using var http = new HttpClient(new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
+
+        var prevLight = ExilePulse2.App.Themes.AppleThemeManager.IsLight;
+        try
+        {
+            ExilePulse2.App.Themes.AppleThemeManager.ApplyTheme(false, new ResourceDictionary());
+            Assert.False(ExilePulse2.App.Themes.AppleThemeManager.IsLight);
+            vm.RefreshThemeBrushes();
+            var darkRow = new TradeListingRowVm(new TradeListingRow { PriceAmount = 10, CurrencyId = "exalted", ExaltedEquivalent = 10 });
+            var darkFg = ((System.Windows.Media.SolidColorBrush)darkRow.PriceColorBrush).Color;
+            Assert.True(darkFg.R > 200 && darkFg.G > 200 && darkFg.B > 200);
+
+            ExilePulse2.App.Themes.AppleThemeManager.ApplyTheme(true, new ResourceDictionary());
+            Assert.True(ExilePulse2.App.Themes.AppleThemeManager.IsLight);
+            vm.RefreshThemeBrushes();
+            var lightRow = new TradeListingRowVm(new TradeListingRow { PriceAmount = 10, CurrencyId = "exalted", ExaltedEquivalent = 10 });
+            var lightFg = ((System.Windows.Media.SolidColorBrush)lightRow.PriceColorBrush).Color;
+            Assert.True(lightFg.R < 60 && lightFg.G < 60 && lightFg.B < 60);
+        }
+        finally
+        {
+            ExilePulse2.App.Themes.AppleThemeManager.ApplyTheme(prevLight, new ResourceDictionary());
+        }
+    }
+
+    [Fact]
+    public async Task DashboardVm_MovingMinRollPctSlider_ImmediatelyUpdatesConfigAndInitialOverlayPriceCheck()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        var cfgPath = Path.Combine(dir, "settings.json");
+        var cfg = new AppConfig(); // starts at DefaultMinRollRatio = 0.85
+
+        var dvm = new DashboardViewModel(cfg, cfgPath, meta, ninja, _ => { });
+        Assert.Equal(85, dvm.MinRollPct);
+
+        // User drags slider to 95% WITHOUT clicking "Сохранить настройки"
+        dvm.MinRollPct = 95;
+
+        // Config in memory AND persisted settings.json must immediately reflect 0.95 (NOT 0.85!)
+        Assert.Equal(0.95, cfg.DefaultMinRollRatio, 3);
+        var reloaded = AppConfig.Load(cfgPath);
+        Assert.Equal(0.95, reloaded.DefaultMinRollRatio, 3);
+
+        // Now user presses Ctrl+D on a Rare item with +100 Life and 200 ES
+        const string helmetTxt =
+            """
+            Item Class: Helmets
+            Rarity: Rare
+            Rapture Bliss
+            Expert Feathered Tiara
+            --------
+            Energy Shield: 200 (augmented)
+            --------
+            Item Level: 82
+            --------
+            +100 to maximum Life
+            """;
+
+        var parsed = Poe2ClipboardParser.Parse(helmetTxt, meta, cfg.DefaultMinRollRatio);
+        Assert.Equal(95.0, parsed.Mods[0].FilterMin);
+
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"id":"s1","total":0,"result":[]}""", Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"result":[]}""", Encoding.UTF8, "application/json") };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var ovm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
+
+        await ovm.LoadItemAsync(parsed, forcePinned: true);
+
+        // Mod FilterMinText and EsChip must both use 95% (95 and 190), NOT 85% (85 and 170)!
+        Assert.Equal("95", ovm.Mods[0].FilterMinText);
+        Assert.Equal(190, ovm.EsChip.MinInt);
+
+        // Custom ±5% segment pill must be active, and ±15% must NOT be falsely highlighted
+        Assert.True(ovm.HasCustomRollPreset);
+        Assert.Equal("±5%", ovm.CustomRollLabel);
+        Assert.True(ovm.IsRollCustom);
+        Assert.False(ovm.IsRoll15);
+        Assert.False(ovm.IsRoll10);
+        Assert.False(ovm.IsRollExact);
+    }
+
+    [Fact]
+    public async Task GitHubUpdateService_ChecksLatestRelease_ValidatesTrustedHosts_AndPreservesSettingsInScript()
+    {
+        var handler = new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """
+                {
+                  "tag_name": "v1.2.0",
+                  "html_url": "https://github.com/sashawin3211/ExilePulse2/releases/tag/v1.2.0",
+                  "body": "Faster OCR and new filters",
+                  "assets": [
+                    {
+                      "name": "ExilePulse2-win-x64.zip",
+                      "size": 31457280,
+                      "browser_download_url": "https://github.com/sashawin3211/ExilePulse2/releases/download/v1.2.0/ExilePulse2-win-x64.zip"
+                    }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+        });
+
+        using var http = new HttpClient(handler);
+        var svc = new GitHubUpdateService(http);
+
+        var newer = await svc.CheckForUpdateAsync("sashawin3211/ExilePulse2", new Version(1, 1, 0));
+        Assert.True(newer.IsUpdateAvailable);
+        Assert.Equal("v1.2.0", newer.LatestTag);
+        Assert.Equal("ExilePulse2-win-x64.zip", newer.AssetName);
+        Assert.Equal("https://github.com/sashawin3211/ExilePulse2/releases/download/v1.2.0/ExilePulse2-win-x64.zip", newer.DownloadUrl);
+
+        var same = await svc.CheckForUpdateAsync("sashawin3211/ExilePulse2", new Version(1, 2, 0));
+        Assert.False(same.IsUpdateAvailable);
+
+        Assert.True(GitHubUpdateService.IsTrustedGitHubDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/file.zip"));
+        Assert.False(GitHubUpdateService.IsTrustedGitHubDownloadUrl("http://github.com/sashawin3211/ExilePulse2/file.zip"));
+        Assert.False(GitHubUpdateService.IsTrustedGitHubDownloadUrl("https://evil.example.com/github.com/file.zip"));
+
+        var ps = GitHubUpdateService.BuildUpdaterPowerShellScript(1234, @"C:\Temp\upd", @"C:\Temp\upd\app", @"C:\Games\ExilePulse2");
+        Assert.Contains("$_.Name -ieq 'data'", ps, StringComparison.Ordinal);
+        Assert.Contains("ExilePulse2.exe", ps, StringComparison.Ordinal);
+    }
+}

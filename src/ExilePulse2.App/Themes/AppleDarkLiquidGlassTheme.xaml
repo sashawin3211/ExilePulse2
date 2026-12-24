@@ -1,0 +1,69 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- Apple Dark / Liquid Glass HUD Tokens -->
+    <LinearGradientBrush x:Key="AppleWindowGlassBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F01E1E24" Offset="0.0" />
+        <GradientStop Color="#F417171C" Offset="0.55" />
+        <GradientStop Color="#F7131317" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="AppleWindowSpecularBorderBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#38FFFFFF" Offset="0.0" />
+        <GradientStop Color="#16FFFFFF" Offset="0.45" />
+        <GradientStop Color="#10FFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="AppleDashboardBgBrush" Color="#FF141417" />
+    <SolidColorBrush x:Key="AppleGroupCardBgBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="AppleGroupCardBorderBrush" Color="#1BFFFFFF" />
+    <SolidColorBrush x:Key="AppleDividerBrush" Color="#16FFFFFF" />
+    <SolidColorBrush x:Key="AppleControlBgBrush" Color="#19FFFFFF" />
+    <SolidColorBrush x:Key="AppleControlHoverBgBrush" Color="#28FFFFFF" />
+    <SolidColorBrush x:Key="AppleSegmentedTrackBgBrush" Color="#16FFFFFF" />
+    <SolidColorBrush x:Key="AppleSegmentedPillBgBrush" Color="#34FFFFFF" />
+    <SolidColorBrush x:Key="AppleSegmentedPillBorderBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="AppleInputBgBrush" Color="#38000000" />
+    <SolidColorBrush x:Key="AppleInputBorderBrush" Color="#1FFFFFFF" />
+    <SolidColorBrush x:Key="ApplePopoverBgBrush" Color="#F71F1F24" />
+    <SolidColorBrush x:Key="AppleRowHoverBgBrush" Color="#14FFFFFF" />
+
+    <SolidColorBrush x:Key="AppleInkPrimaryBrush" Color="#FFF5F5F7" />
+    <SolidColorBrush x:Key="AppleInkSecondaryBrush" Color="#FFAEAEB4" />
+    <SolidColorBrush x:Key="AppleInkMutedBrush" Color="#FF8E8E93" />
+
+    <SolidColorBrush x:Key="AppleAccentBlueBrush" Color="#FF0A84FF" />
+    <SolidColorBrush x:Key="AppleAccentBlueHoverBrush" Color="#FF409CFF" />
+    <SolidColorBrush x:Key="AppleAccentBlueTintBgBrush" Color="#260A84FF" />
+    <SolidColorBrush x:Key="AppleAccentBlueTintBorderBrush" Color="#660A84FF" />
+
+    <SolidColorBrush x:Key="AppleGreenBrush" Color="#FF30D158" />
+    <SolidColorBrush x:Key="AppleGreenTintBgBrush" Color="#2230D158" />
+    <SolidColorBrush x:Key="AppleAmberBrush" Color="#FFFF9F0A" />
+    <SolidColorBrush x:Key="AppleAmberTintBgBrush" Color="#22FF9F0A" />
+    <SolidColorBrush x:Key="AppleRedBrush" Color="#FFFF453A" />
+    <SolidColorBrush x:Key="AppleRedTintBgBrush" Color="#22FF453A" />
+    <SolidColorBrush x:Key="ApplePurpleBrush" Color="#FFBF5AF2" />
+    <SolidColorBrush x:Key="ApplePurpleTintBgBrush" Color="#24BF5AF2" />
+    <SolidColorBrush x:Key="AppleQualityBlueBrush" Color="#FF64D2FF" />
+    <SolidColorBrush x:Key="AppleSwitchOffTrackBrush" Color="#52787880" />
+    <SolidColorBrush x:Key="AppleGoldDisplayBrush" Color="#FFFFD60A" />
+
+    <sys:Double x:Key="AppleShadowOpacity">0.48</sys:Double>
+
+    <!-- Legacy Key Aliases -->
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFF5F5F7" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#FF8E8E93" />
+    <SolidColorBrush x:Key="GoldAccentBrush" Color="#FF0A84FF" />
+    <SolidColorBrush x:Key="GoldLightBrush" Color="#FFF5F5F7" />
+    <SolidColorBrush x:Key="BorderBronzeBrush" Color="#1BFFFFFF" />
+    <SolidColorBrush x:Key="BgObsidianBrush" Color="#F417171C" />
+    <SolidColorBrush x:Key="BgTitlebarBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="BgCardBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="BgWindowBrush" Color="#F417171C" />
+    <SolidColorBrush x:Key="BorderSlateBrush" Color="#1BFFFFFF" />
+    <SolidColorBrush x:Key="OutlierAmberBrush" Color="#FFFF9F0A" />
+    <SolidColorBrush x:Key="ErrorRedBrush" Color="#FFFF453A" />
+
+</ResourceDictionary>
