@@ -814,4 +814,88 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.Contains("$_.Name -ieq 'data'", ps, StringComparison.Ordinal);
         Assert.Contains("ExilePulse2.exe", ps, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task OverlayVm_AffixEdits_DebounceFor1Second_AndFlushImmediatelyOnMouseLeave()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var searchHits = 0;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref searchHits);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"deb_1","total":3,"result":[]}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var cfg = new AppConfig { SmartInitialSearch = true };
+        var vm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
+
+        // Verify default debounce is 1000 ms (1 second)
+        Assert.Equal(1000, vm.SearchDebounceMs);
+
+        // Use 350ms window in unit test for fast deterministic assertions while exercising exact debounce + flush code paths
+        vm.SearchDebounceMs = 350;
+
+        const string itemTxt =
+            """
+            Item Class: Helmets
+            Rarity: Rare
+            Rapture Bliss
+            Amber Amulet
+            --------
+            Item Level: 82
+            --------
+            +90 to maximum Life
+            Eldritch Battery
+            """;
+
+        var parsed = Poe2ClipboardParser.Parse(itemTxt, meta);
+        await vm.LoadItemAsync(parsed, forcePinned: true);
+        Assert.Equal(1, searchHits); // initial search on open
+
+        // 1. Moving mouse out when NO edits were made must fire ZERO searches
+        await vm.FlushPendingSearchAsync();
+        Assert.Equal(1, searchHits);
+
+        // 2. Rapid burst of checkbox toggles + roll edits + preset click must NOT fire before debounce expires
+        vm.Mods[0].IsChecked = false;
+        vm.Mods[0].IsChecked = true;
+        vm.Mods[0].FilterMinText = "75";
+        vm.Mods[1].IsChecked = true;
+        Assert.True(vm.HasPendingSearch);
+
+        await Task.Delay(90);
+        Assert.Equal(1, searchHits); // Still 0 extra searches burned!
+
+        // Wait for debounce window to elapse -> fires ONE coalesced search
+        await Task.Delay(420);
+        Assert.Equal(2, searchHits);
+        Assert.False(vm.HasPendingSearch);
+
+        // 3. Another affix edit followed immediately by mouse-leave flush fires RIGHT AWAY and does NOT double-fire later
+        vm.Mods[0].FilterMinText = "80";
+        Assert.True(vm.HasPendingSearch);
+
+        await vm.FlushPendingSearchAsync();
+        Assert.Equal(3, searchHits);
+        Assert.False(vm.HasPendingSearch);
+
+        // Even after original 350ms timer window passes, no duplicate 4th search is sent
+        await Task.Delay(420);
+        Assert.Equal(3, searchHits);
+    }
 }

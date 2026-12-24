@@ -697,10 +697,20 @@ public sealed class OverlayViewModel : ObservableBase
     private ParsedPoe2Item? _currentItem;
     private TradePriceCheckResult? _currentResult;
     private TradeExchangeResult? _currentExchangeResult;
+    private CancellationTokenSource? _debounceTimerCts;
     private CancellationTokenSource? _debounceCts;
     private CancellationTokenSource? _runeshapeGemCts;
     private bool _suppressAutoSearch;
     private int _searchSeq;
+
+    public int SearchDebounceMs { get; set; } = 1000;
+
+    private bool _hasPendingSearch;
+    public bool HasPendingSearch
+    {
+        get => _hasPendingSearch;
+        private set => SetProperty(ref _hasPendingSearch, value);
+    }
 
     public OverlayViewModel(
         AppConfig config,
@@ -1356,8 +1366,10 @@ public sealed class OverlayViewModel : ObservableBase
         OnPropertyChanged(nameof(LeagueTitle));
         RefreshDivineRatePopover();
 
+        _debounceTimerCts?.Cancel();
         _debounceCts?.Cancel();
         _runeshapeGemCts?.Cancel();
+        HasPendingSearch = false;
         _suppressAutoSearch = true;
 
         _currentItem = item;
@@ -1649,8 +1661,10 @@ public sealed class OverlayViewModel : ObservableBase
 
     public void CancelPendingWork()
     {
+        _debounceTimerCts?.Cancel();
         _debounceCts?.Cancel();
         _runeshapeGemCts?.Cancel();
+        HasPendingSearch = false;
     }
 
     public void LoadRuneshapeScan(RuneshapeScanResult scan, bool forcePinned)
@@ -1659,8 +1673,10 @@ public sealed class OverlayViewModel : ObservableBase
         OnPropertyChanged(nameof(LeagueTitle));
         RefreshDivineRatePopover();
 
+        _debounceTimerCts?.Cancel();
         _debounceCts?.Cancel();
         _runeshapeGemCts?.Cancel();
+        HasPendingSearch = false;
         _suppressAutoSearch = true;
 
         _currentItem = null;
@@ -1850,15 +1866,19 @@ public sealed class OverlayViewModel : ObservableBase
         if (_suppressAutoSearch || _currentItem is not { IsValid: true })
             return;
 
+        _debounceTimerCts?.Cancel();
         _debounceCts?.Cancel();
-        _debounceCts = new CancellationTokenSource();
-        var token = _debounceCts.Token;
+        _debounceTimerCts = new CancellationTokenSource();
+        var token = _debounceTimerCts.Token;
+        HasPendingSearch = true;
+        var delayMs = Math.Clamp(SearchDebounceMs, 20, 10000);
+        TimingStatusText = $"Ожидание выбора ({delayMs / 1000.0:0.#}с)...";
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(280, token);
+                await Task.Delay(delayMs, token);
                 if (token.IsCancellationRequested)
                     return;
 
@@ -1872,11 +1892,23 @@ public sealed class OverlayViewModel : ObservableBase
         }, token);
     }
 
+    public Task FlushPendingSearchAsync()
+    {
+        if (!HasPendingSearch || _suppressAutoSearch || _currentItem is not { IsValid: true })
+            return Task.CompletedTask;
+
+        _debounceTimerCts?.Cancel();
+        HasPendingSearch = false;
+        return ExecuteSearchAsync();
+    }
+
     private async Task ExecuteSearchAsync()
     {
         if (_currentItem is not { IsValid: true })
             return;
 
+        _debounceTimerCts?.Cancel();
+        HasPendingSearch = false;
         _debounceCts?.Cancel();
         _debounceCts = new CancellationTokenSource();
         var ct = _debounceCts.Token;
@@ -2180,7 +2212,7 @@ public sealed class OverlayViewModel : ObservableBase
             vm.SetCheckedSilent(!vm.IsHiddenByDefault && (vm.Model.IsSmartPriority || vm.Model.IsSynthesizedPseudo));
         OnPropertyChanged(nameof(ModsToggleLabel));
         _suppressAutoSearch = false;
-        _ = ExecuteSearchAsync();
+        ScheduleSearch();
     }
 
     private void ApplyAllPreset()
@@ -2196,7 +2228,7 @@ public sealed class OverlayViewModel : ObservableBase
         }
         OnPropertyChanged(nameof(ModsToggleLabel));
         _suppressAutoSearch = false;
-        _ = ExecuteSearchAsync();
+        ScheduleSearch();
     }
 
     private void ApplyBaseOnlyPreset()
@@ -2209,7 +2241,7 @@ public sealed class OverlayViewModel : ObservableBase
             vm.SetCheckedSilent(false);
         OnPropertyChanged(nameof(ModsToggleLabel));
         _suppressAutoSearch = false;
-        _ = ExecuteSearchAsync();
+        ScheduleSearch();
     }
 
     private void ApplyRollTolerance(double ratio)
@@ -2242,7 +2274,7 @@ public sealed class OverlayViewModel : ObservableBase
             }
         }
         _suppressAutoSearch = false;
-        _ = ExecuteSearchAsync();
+        ScheduleSearch();
     }
 
     private void UpdateMetricsAndMapCheck(ParsedPoe2Item item)

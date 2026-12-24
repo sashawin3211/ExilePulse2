@@ -292,4 +292,21 @@ public partial class PriceOverlayWindow : Window
         if (CurrencyPopupBtn != null)
             CurrencyPopupBtn.IsChecked = false;
     }
+
+    private void AffixSelectionRegion_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!ViewModel.HasPendingSearch || AffixSelectionRegion == null || !AffixSelectionRegion.IsVisible)
+            return;
+
+        // Guard against transient MouseLeave when a ToolTip opens or a child control captures focus inside the bounds
+        var pt = e.GetPosition(AffixSelectionRegion);
+        if (pt.X >= 0 && pt.Y >= 0 &&
+            pt.X <= AffixSelectionRegion.ActualWidth &&
+            pt.Y <= AffixSelectionRegion.ActualHeight)
+        {
+            return;
+        }
+
+        _ = ViewModel.FlushPendingSearchAsync();
+    }
 }

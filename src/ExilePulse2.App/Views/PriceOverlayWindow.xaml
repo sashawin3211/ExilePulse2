@@ -558,7 +558,11 @@
                         </WrapPanel>
 
                         <!-- Modifiers: Apple Segmented Controls + Inset Grouped Card -->
-                        <StackPanel Visibility="{Binding HasMods, Converter={StaticResource BoolToVis}}" Margin="0,2,0,12">
+                        <StackPanel x:Name="AffixSelectionRegion"
+                                    Background="Transparent"
+                                    MouseLeave="AffixSelectionRegion_MouseLeave"
+                                    Visibility="{Binding HasMods, Converter={StaticResource BoolToVis}}"
+                                    Margin="0,2,0,12">
                             <StackPanel Visibility="{Binding IsModsExpanded, Converter={StaticResource BoolToVis}}">
                                 <!-- Dual Segmented Controls -->
                                 <Grid Margin="0,0,0,8">
