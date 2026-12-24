@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Media;
 using ExilePulse2.App.Themes;
 using ExilePulse2.Core.Models;
 using ExilePulse2.Core.Services;
@@ -8,14 +9,42 @@ namespace ExilePulse2.App.ViewModels;
 
 public sealed class NinjaQuoteRowVm
 {
+    private static readonly SolidColorBrush DarkPosBrush = CreateFrozen(48, 209, 88);
+    private static readonly SolidColorBrush DarkNegBrush = CreateFrozen(255, 69, 58);
+    private static readonly SolidColorBrush LightPosBrush = CreateFrozen(30, 130, 76);
+    private static readonly SolidColorBrush LightNegBrush = CreateFrozen(215, 0, 21);
+
+    private static SolidColorBrush CreateFrozen(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
     public NinjaItemQuote Model { get; }
-    public NinjaQuoteRowVm(NinjaItemQuote q) => Model = q;
-    public string Name => Model.Name;
-    public string Category => Model.Category;
-    public string ExaltStr => $"{Model.ExaltedValue:0.##} ex";
-    public string DivineStr => $"{Model.DivineValue:0.####} div";
-    public string VolumeStr => $"{Model.VolumeDivine:0.#} div";
-    public string Change7dStr => $"{(Model.Change7dPct >= 0 ? "+" : "")}{Model.Change7dPct:0.#}%";
+    public string Name { get; }
+    public string Category { get; }
+    public string ExaltStr { get; }
+    public string DivineStr { get; }
+    public string VolumeStr { get; }
+    public string Change7dStr { get; }
+    public bool IsPositiveTrend { get; }
+
+    public SolidColorBrush TrendBrush => AppleThemeManager.IsLight
+        ? (IsPositiveTrend ? LightPosBrush : LightNegBrush)
+        : (IsPositiveTrend ? DarkPosBrush : DarkNegBrush);
+
+    public NinjaQuoteRowVm(NinjaItemQuote q)
+    {
+        Model = q;
+        Name = q.Name;
+        Category = q.Category;
+        ExaltStr = $"{q.ExaltedValue:0.##} ex";
+        DivineStr = $"{q.DivineValue:0.####} div";
+        VolumeStr = $"{q.VolumeDivine:0.#} div";
+        IsPositiveTrend = q.Change7dPct >= 0;
+        Change7dStr = $"{(IsPositiveTrend ? "+" : "")}{q.Change7dPct:0.#}%";
+    }
 }
 
 public sealed record CurrencyFilterOptionVm(string? Value, string Label);
@@ -112,7 +141,19 @@ public sealed class DashboardViewModel : ObservableBase
         new CurrencyFilterOptionVm("exalted_divine", "Exalted / Divine")
     ]);
 
-    public ObservableCollection<NinjaQuoteRowVm> FilteredQuotes { get; } = new();
+    private List<NinjaQuoteRowVm> _allQuoteRows = new();
+    private bool _quotesDirty = true;
+
+    private IReadOnlyList<NinjaQuoteRowVm> _filteredQuotes = Array.Empty<NinjaQuoteRowVm>();
+    public IReadOnlyList<NinjaQuoteRowVm> FilteredQuotes
+    {
+        get => _filteredQuotes;
+        private set => SetProperty(ref _filteredQuotes, value);
+    }
+
+    private string _economyCountText = string.Empty;
+    public string EconomyCountText { get => _economyCountText; private set => SetProperty(ref _economyCountText, value); }
+
     public ObservableCollection<HistoryEntry> History { get; } = new();
 
     private int _selectedTabIndex;
@@ -127,6 +168,8 @@ public sealed class DashboardViewModel : ObservableBase
                 OnPropertyChanged(nameof(IsTab1));
                 OnPropertyChanged(nameof(IsTab2));
                 OnPropertyChanged(nameof(IsTab3));
+                if (value == 1 && _quotesDirty)
+                    RebuildFilteredQuotes();
             }
         }
     }
@@ -147,6 +190,8 @@ public sealed class DashboardViewModel : ObservableBase
     public void RefreshThemeState()
     {
         OnPropertyChanged(nameof(IsLightTheme));
+        if (_allQuoteRows.Count > 0 && SelectedTabIndex == 1)
+            FilteredQuotes = FilteredQuotes.ToArray();
     }
 
     private string _metadataStatus = "Загрузка статов Trade2 и курсов poe.ninja...";
@@ -422,7 +467,17 @@ public sealed class DashboardViewModel : ObservableBase
             : string.Empty;
         MetadataStatus = $"Готово · {_metadata.StatusSummary} · Курсов poe.ninja: {snap.AllQuotes.Count}{updatedText}";
         RateBanner = $"1 Divine = {snap.ExaltedPerDivine:0.#} Exalted = {snap.ChaosPerDivine:0.#} Chaos";
-        RebuildFilteredQuotes();
+
+        var prebuilt = new List<NinjaQuoteRowVm>(snap.AllQuotes.Count);
+        foreach (var q in snap.AllQuotes)
+            prebuilt.Add(new NinjaQuoteRowVm(q));
+        _allQuoteRows = prebuilt;
+        _quotesDirty = true;
+
+        if (SelectedTabIndex == 1)
+            RebuildFilteredQuotes();
+        else
+            EconomyCountText = $"{_allQuoteRows.Count} курсов";
     }
 
     public void AddHistory(HistoryEntry entry)
@@ -570,16 +625,27 @@ public sealed class DashboardViewModel : ObservableBase
 
     private void RebuildFilteredQuotes()
     {
-        FilteredQuotes.Clear();
+        _quotesDirty = false;
         var q = EconomySearchQuery.Trim();
-        var items = _ninja.Snapshot.AllQuotes
-            .Where(x => string.IsNullOrEmpty(q) ||
-                        x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                        x.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
-            .Take(120);
+        if (string.IsNullOrEmpty(q))
+        {
+            FilteredQuotes = _allQuoteRows;
+            EconomyCountText = $"Показано: {_allQuoteRows.Count}";
+            return;
+        }
 
-        foreach (var it in items)
-            FilteredQuotes.Add(new NinjaQuoteRowVm(it));
+        var matched = new List<NinjaQuoteRowVm>(_allQuoteRows.Count);
+        foreach (var row in _allQuoteRows)
+        {
+            if (row.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                row.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                matched.Add(row);
+            }
+        }
+
+        FilteredQuotes = matched;
+        EconomyCountText = $"Найдено: {matched.Count} из {_allQuoteRows.Count}";
     }
 
     private void LoadPresetAndRun(string text)

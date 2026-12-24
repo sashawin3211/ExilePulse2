@@ -78,7 +78,6 @@
                                       Stretch="Uniform"
                                       Margin="0,0,5,0" />
                                 <TextBlock Text="{Binding DivineRateNumberText}"
-                                           Typography.NumeralAlignment="Tabular"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </ToggleButton>
@@ -106,7 +105,6 @@
                                                    Foreground="{DynamicResource AppleInkPrimaryBrush}"
                                                    FontWeight="SemiBold"
                                                    FontSize="12"
-                                                   Typography.NumeralAlignment="Tabular"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                     <Border Height="1" Background="{DynamicResource AppleDividerBrush}" Margin="0,0,0,5" />
@@ -121,12 +119,10 @@
                                                     <TextBlock Grid.Column="0"
                                                                Text="{Binding DivLabel}"
                                                                Foreground="{DynamicResource AppleInkMutedBrush}"
-                                                               Typography.NumeralAlignment="Tabular"
                                                                FontSize="11" />
                                                     <TextBlock Grid.Column="1"
                                                                Text="{Binding ExaltLabel}"
                                                                Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                                               Typography.NumeralAlignment="Tabular"
                                                                FontSize="11"
                                                                FontWeight="SemiBold" />
                                                 </Grid>
@@ -337,11 +333,9 @@
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                 <TextBlock Text="{Binding NinjaVolumePerHour}"
                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="10.5" />
                                 <TextBlock Text="{Binding NinjaTrendText}"
                                            Foreground="{Binding NinjaTrendBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="11"
                                            FontWeight="SemiBold"
                                            Margin="0,1,0,0" />
@@ -356,7 +350,6 @@
                                            Margin="0,0,4,0" />
                                 <TextBlock Text="{Binding NinjaQuickAmount}"
                                            Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="23"
                                            FontWeight="SemiBold"
                                            VerticalAlignment="Center" />
@@ -368,7 +361,6 @@
                                 <TextBlock Text="{Binding NinjaQuickAlt}"
                                            Visibility="{Binding NinjaHasAlt, Converter={StaticResource BoolToVis}}"
                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="12"
                                            VerticalAlignment="Center"
                                            Margin="6,2,0,0" />
@@ -389,7 +381,6 @@
                         <TextBlock Visibility="{Binding HasMetricsSummary, Converter={StaticResource BoolToVis}}"
                                    Text="{Binding MetricsSummaryText}"
                                    Foreground="{DynamicResource AppleInkSecondaryBrush}"
-                                   Typography.NumeralAlignment="Tabular"
                                    FontSize="11.5"
                                    FontWeight="Medium"
                                    Margin="2,0,2,8" />
@@ -627,8 +618,7 @@
                                 <Border Background="{DynamicResource AppleGroupCardBgBrush}"
                                         BorderBrush="{DynamicResource AppleGroupCardBorderBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="14"
-                                        ClipToBounds="True">
+                                        CornerRadius="14">
                                     <ScrollViewer MaxHeight="215" VerticalScrollBarVisibility="Auto">
                                         <ItemsControl ItemsSource="{Binding VisibleMods}">
                                             <ItemsControl.ItemTemplate>
@@ -711,7 +701,6 @@
                                                                         VerticalAlignment="Center">
                                                                     <TextBlock Text="{Binding TierTag}"
                                                                                Foreground="{Binding TierFgBrush}"
-                                                                               Typography.NumeralAlignment="Tabular"
                                                                                FontSize="9.5"
                                                                                FontWeight="Bold" />
                                                                 </Border>
@@ -733,7 +722,6 @@
                                                                 <TextBlock Visibility="{Binding HasRollValue, Converter={StaticResource BoolToVis}}"
                                                                            Text="{Binding RollValueText, StringFormat='roll {0}'}"
                                                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                                                           Typography.NumeralAlignment="Tabular"
                                                                            FontSize="10"
                                                                            VerticalAlignment="Center"
                                                                            Margin="0,0,6,0" />
@@ -834,7 +822,7 @@
                                                           Padding="8,3">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Image Source="pack://application:,,,/ExilePulse2;component/Assets/exa.png" Width="15" Height="15" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    <TextBlock Text="{Binding ExchangeExaltedCount}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding ExchangeExaltedCount}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </ToggleButton>
                                             <ToggleButton IsChecked="{Binding IsExchangeChaosSelected, Mode=OneWay}"
@@ -844,7 +832,7 @@
                                                           Padding="8,3">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Image Source="pack://application:,,,/ExilePulse2;component/Assets/chaos.png" Width="15" Height="15" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    <TextBlock Text="{Binding ExchangeChaosCount}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding ExchangeChaosCount}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </ToggleButton>
                                             <ToggleButton IsChecked="{Binding IsExchangeDivineSelected, Mode=OneWay}"
@@ -854,7 +842,7 @@
                                                           Padding="8,3">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Image Source="pack://application:,,,/ExilePulse2;component/Assets/divine.png" Width="15" Height="15" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    <TextBlock Text="{Binding ExchangeDivineCount}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding ExchangeDivineCount}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </ToggleButton>
                                         </StackPanel>
@@ -896,7 +884,6 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,8,0">
                                         <TextBlock Text="{Binding MatchedTotal}"
                                                    Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                                   Typography.NumeralAlignment="Tabular"
                                                    FontSize="12"
                                                    FontWeight="SemiBold" />
                                         <TextBlock Text=" лотов"
@@ -1039,10 +1026,10 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal">
                                     <TextBlock Text="Floor " Foreground="{DynamicResource AppleInkMutedBrush}" FontSize="11" />
-                                    <TextBlock Text="{Binding FloorPriceText}" Foreground="{DynamicResource AppleInkPrimaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" FontWeight="SemiBold" Margin="0,0,10,0" />
-                                    <TextBlock Text="{Binding MedianPriceText}" Foreground="{DynamicResource AppleInkMutedBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" />
+                                    <TextBlock Text="{Binding FloorPriceText}" Foreground="{DynamicResource AppleInkPrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,10,0" />
+                                    <TextBlock Text="{Binding MedianPriceText}" Foreground="{DynamicResource AppleInkMutedBrush}" FontSize="11" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{Binding TimingStatusText}" Foreground="{DynamicResource AppleInkMutedBrush}" Typography.NumeralAlignment="Tabular" FontSize="10.5" />
+                                <TextBlock Grid.Column="1" Text="{Binding TimingStatusText}" Foreground="{DynamicResource AppleInkMutedBrush}" FontSize="10.5" />
                             </Grid>
 
                             <!-- Error / Rate Limit Callout -->
@@ -1083,8 +1070,7 @@
                                     Background="{DynamicResource AppleGroupCardBgBrush}"
                                     BorderBrush="{DynamicResource AppleGroupCardBorderBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="14"
-                                    ClipToBounds="True">
+                                    CornerRadius="14">
                                 <StackPanel>
                                     <Border BorderBrush="{DynamicResource AppleDividerBrush}" BorderThickness="0,0,0,1" Padding="10,6">
                                         <Grid>
@@ -1109,9 +1095,9 @@
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding RowIndexLabel}" Foreground="{DynamicResource AppleInkMutedBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="0" Text="{Binding RowIndexLabel}" Foreground="{DynamicResource AppleInkMutedBrush}" FontSize="11" VerticalAlignment="Center" />
                                                         <TextBlock Grid.Column="1" Text="{Binding RewardLabel}" Foreground="{DynamicResource AppleInkPrimaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding PriceSummary}" Foreground="{Binding PriceBrush}" Typography.NumeralAlignment="Tabular" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding PriceSummary}" Foreground="{Binding PriceBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                         <Border Grid.Column="3"
                                                                 Visibility="{Binding IsTopPick, Converter={StaticResource BoolToVis}}"
                                                                 Background="{DynamicResource AppleGreenTintBgBrush}"
@@ -1134,8 +1120,7 @@
                                     Background="{DynamicResource AppleGroupCardBgBrush}"
                                     BorderBrush="{DynamicResource AppleGroupCardBorderBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="14"
-                                    ClipToBounds="True">
+                                    CornerRadius="14">
                                 <StackPanel>
                                     <Border BorderBrush="{DynamicResource AppleDividerBrush}" BorderThickness="0,0,0,1" Padding="10,6">
                                         <Grid>
@@ -1168,13 +1153,13 @@
                                                             <ColumnDefinition Width="52" />
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding UnitPriceText}" Foreground="{DynamicResource AppleInkPrimaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="11.5" FontWeight="SemiBold" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding RatioText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding StockText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" HorizontalAlignment="Right" />
-                                                        <TextBlock Grid.Column="3" Text="{Binding FulfillText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="11" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="0" Text="{Binding UnitPriceText}" Foreground="{DynamicResource AppleInkPrimaryBrush}" FontSize="11.5" FontWeight="SemiBold" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding RatioText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" FontSize="11" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding StockText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" FontSize="11" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding FulfillText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" FontSize="11" HorizontalAlignment="Right" />
                                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                                             <Ellipse Width="6" Height="6" Fill="{Binding StatusDotBrush}" Margin="0,0,4,0" />
-                                                            <TextBlock Text="{Binding AgeText}" Foreground="{DynamicResource AppleInkMutedBrush}" Typography.NumeralAlignment="Tabular" FontSize="10.5" />
+                                                            <TextBlock Text="{Binding AgeText}" Foreground="{DynamicResource AppleInkMutedBrush}" FontSize="10.5" />
                                                         </StackPanel>
                                                         <TextBlock Grid.Column="5" Text="{Binding SellerText}" Foreground="{DynamicResource AppleInkSecondaryBrush}" FontSize="10.5" TextTrimming="CharacterEllipsis" />
                                                     </Grid>
@@ -1190,8 +1175,7 @@
                                 <Border Background="{DynamicResource AppleGroupCardBgBrush}"
                                         BorderBrush="{DynamicResource AppleGroupCardBorderBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="14"
-                                        ClipToBounds="True">
+                                        CornerRadius="14">
                                     <StackPanel>
                                         <Border BorderBrush="{DynamicResource AppleDividerBrush}" BorderThickness="0,0,0,1" Padding="10,6">
                                             <Grid>
@@ -1240,7 +1224,6 @@
                                                                       Margin="0,0,3,0" />
                                                                 <TextBlock Text="{Binding AmountText}"
                                                                            Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                                                           Typography.NumeralAlignment="Tabular"
                                                                            FontSize="12"
                                                                            FontWeight="SemiBold"
                                                                            Width="30"
@@ -1261,7 +1244,6 @@
                                                                 <TextBlock Text="{Binding AltExaltHint}"
                                                                            Visibility="{Binding HasAltExaltHint, Converter={StaticResource BoolToVis}}"
                                                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                                                           Typography.NumeralAlignment="Tabular"
                                                                            FontSize="9.5"
                                                                            VerticalAlignment="Center"
                                                                            Margin="3,0,0,0" />
@@ -1270,7 +1252,6 @@
                                                             <TextBlock Grid.Column="1"
                                                                        Text="{Binding ItemLevelCell}"
                                                                        Foreground="{DynamicResource AppleInkSecondaryBrush}"
-                                                                       Typography.NumeralAlignment="Tabular"
                                                                        FontSize="11.5"
                                                                        HorizontalAlignment="Right"
                                                                        VerticalAlignment="Center" />
@@ -1278,7 +1259,6 @@
                                                             <TextBlock Grid.Column="2"
                                                                        Text="{Binding QualityCell}"
                                                                        Foreground="{DynamicResource AppleQualityBlueBrush}"
-                                                                       Typography.NumeralAlignment="Tabular"
                                                                        FontSize="11.5"
                                                                        FontWeight="Medium"
                                                                        HorizontalAlignment="Right"
@@ -1288,7 +1268,6 @@
                                                                 <Ellipse Width="6" Height="6" Fill="{Binding StatusDotBrush}" Margin="0,0,5,0" />
                                                                 <TextBlock Text="{Binding AgeText}"
                                                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                                                           Typography.NumeralAlignment="Tabular"
                                                                            FontSize="11" />
                                                             </StackPanel>
 
@@ -1370,13 +1349,11 @@
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding StackHaveText}"
                                            Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="11.5"
                                            FontWeight="Medium" />
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding StackFullText}"
                                            Foreground="{DynamicResource AppleInkMutedBrush}"
-                                           Typography.NumeralAlignment="Tabular"
                                            FontSize="11.5"
                                            HorizontalAlignment="Right" />
                             </Grid>

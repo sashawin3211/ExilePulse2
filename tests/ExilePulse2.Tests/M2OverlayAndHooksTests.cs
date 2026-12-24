@@ -898,4 +898,105 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         await Task.Delay(420);
         Assert.Equal(3, searchHits);
     }
+
+    [Fact]
+    public async Task DashboardVm_EconomyTab_LazyBuilds1500Quotes_SwapsAtomically_AndFiltersUnder50Ms()
+    {
+        var dir = NewTempDir();
+        var (meta, _) = CreateSeededServices(dir);
+
+        var largeQuotes = new List<NinjaItemQuote>(1500);
+        for (var i = 0; i < 1500; i++)
+        {
+            var isRune = i % 10 == 0;
+            largeQuotes.Add(new NinjaItemQuote
+            {
+                Id = $"item-{i}",
+                Name = isRune ? $"Greater Rune #{i}" : $"Currency Fragment #{i}",
+                Category = isRune ? "Runes" : "Fragments",
+                ExaltedValue = 1500 - i,
+                DivineValue = Math.Round((1500 - i) / 300.0, 4),
+                ChaosValue = Math.Round((1500 - i) / 15.0, 2),
+                VolumeDivine = 42.5,
+                Change7dPct = (i % 2 == 0) ? 12.4 : -8.3
+            });
+        }
+
+        var largeSnap = new NinjaExchangeSnapshot
+        {
+            League = "Conquerors of Wraeclast",
+            FetchedUtc = DateTime.UtcNow,
+            ExaltedPerDivine = 300.0,
+            ChaosPerDivine = 20.0,
+            AllQuotes = largeQuotes
+        };
+        File.WriteAllText(
+            Path.Combine(dir, "ninja_poe2_v2_Conquerors of Wraeclast.json"),
+            JsonSerializer.Serialize(largeSnap));
+
+        var ninja = new PoeNinjaExchangeService(dir);
+        await ninja.RefreshAsync("Conquerors of Wraeclast");
+
+        var cfgPath = Path.Combine(dir, "settings.json");
+        var cfg = new AppConfig();
+        var vm = new DashboardViewModel(cfg, cfgPath, meta, ninja, _ => { });
+
+        var filteredNotifications = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DashboardViewModel.FilteredQuotes))
+                filteredNotifications++;
+        };
+
+        // 1. Before opening Tab 1 (SelectedTabIndex == 0), SyncFromLoadedServices prebuilds rows lazily without binding 1,500 rows
+        vm.SyncFromLoadedServices();
+        Assert.Equal(0, vm.SelectedTabIndex);
+        Assert.Empty(vm.FilteredQuotes);
+        Assert.Equal(0, filteredNotifications);
+        Assert.Equal("1500 курсов", vm.EconomyCountText);
+
+        // 2. Switching to Tab 1 ("Курсы PoE 2") swaps FilteredQuotes atomically in ONE PropertyChanged event (not 1,501 CollectionChanged events!)
+        var swOpen = System.Diagnostics.Stopwatch.StartNew();
+        vm.SelectedTabIndex = 1;
+        swOpen.Stop();
+
+        Assert.Equal(1500, vm.FilteredQuotes.Count);
+        Assert.Equal(1, filteredNotifications);
+        Assert.Equal("Показано: 1500", vm.EconomyCountText);
+        Assert.True(swOpen.ElapsedMilliseconds < 100, $"Tab 1 open took {swOpen.ElapsedMilliseconds}ms (expected < 100ms)");
+
+        // 3. Frozen static brushes & pre-cached strings on NinjaQuoteRowVm
+        var posRow = vm.FilteredQuotes[0];
+        var negRow = vm.FilteredQuotes[1];
+        Assert.True(posRow.TrendBrush.IsFrozen);
+        Assert.True(negRow.TrendBrush.IsFrozen);
+        Assert.Same(posRow.TrendBrush, vm.FilteredQuotes[2].TrendBrush);
+        Assert.Equal("+12,4%".Replace(',', System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator[0]), posRow.Change7dStr);
+
+        // 4. Instant search filtering across 1,500 quotes in < 50ms with single atomic PropertyChanged
+        filteredNotifications = 0;
+        var swFilter = System.Diagnostics.Stopwatch.StartNew();
+        vm.EconomySearchQuery = "Rune";
+        swFilter.Stop();
+
+        Assert.Equal(150, vm.FilteredQuotes.Count);
+        Assert.Equal(1, filteredNotifications);
+        Assert.Equal("Найдено: 150 из 1500", vm.EconomyCountText);
+        Assert.True(swFilter.ElapsedMilliseconds < 50, $"Filtering 1500 rows took {swFilter.ElapsedMilliseconds}ms (expected < 50ms)");
+
+        // 5. XAML regression guard: DataGrid, pack://#Inter, NumeralAlignment="Tabular", and ClipToBounds="True" are completely gone
+        var root = GetPoe2PriceCheckerRoot();
+        var dashXaml = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Views", "DashboardWindow.xaml"));
+        var overlayXaml = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Views", "PriceOverlayWindow.xaml"));
+        var stylesXaml = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Themes", "AppleSharedStyles.xaml"));
+
+        Assert.DoesNotContain("<DataGrid", dashXaml, StringComparison.Ordinal);
+        Assert.Contains("AppleVirtualizedListBox", dashXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("#Inter", stylesXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("NumeralAlignment", dashXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("NumeralAlignment", overlayXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("NumeralAlignment", stylesXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClipToBounds=\"True\"", dashXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClipToBounds=\"True\"", overlayXaml, StringComparison.Ordinal);
+    }
 }
