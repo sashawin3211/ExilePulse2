@@ -113,7 +113,7 @@
                     </Button>
                 </StackPanel>
 
-                <TextBlock Text="Ctrl+D · Ctrl+Alt+D · Shift+Space · F5 /hideout"
+                <TextBlock Text="Ctrl+D · Ctrl+Alt+D · F6 Ритуал · Shift+Space · F5 /hideout"
                            Foreground="{DynamicResource AppleInkMutedBrush}"
                            FontSize="10.5"
                            Margin="0,5,0,0"

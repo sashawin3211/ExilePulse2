@@ -1086,4 +1086,138 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.True(explicitVm.ShowDomainBadge);
         Assert.Equal("fractured", explicitVm.DomainLabelLower);
     }
+
+    [Fact]
+    public void RitualGridDetector_DetectsAcrossAllResolutionsAndAspectRatios_IgnoresCursor_AndRejects12x12Stash()
+    {
+        // 1. Verify resolution-independent detection across 1080p (16:9), 1440p (16:9), 4K (3840x2160),
+        //    3440x1440 (21:9 Ultrawide), and 5120x1440 (32:9 Super-Ultrawide > 2.4:1 pillarbox)
+        var testResolutions = new (int W, int H, double LeftRatioOfActiveW)[]
+        {
+            (1920, 1080, 0.16),
+            (2560, 1440, 0.16),
+            (3840, 2160, 0.16),
+            (3440, 1440, 0.247),
+            (5120, 1440, 0.247)
+        };
+
+        foreach (var (w, h, leftRatio) in testResolutions)
+        {
+            var scale = h / ExilePulse2.App.Services.RitualGridDetector.ReferenceHeight;
+            var expectedCell = ExilePulse2.App.Services.RitualGridDetector.ReferenceCellPx * scale;
+            var activeW = Math.Min(w, (int)Math.Round(h * ExilePulse2.App.Services.RitualGridDetector.MaxActiveAspectRatio));
+            var activeLeft = (w - activeW) / 2;
+            var gx = activeLeft + (int)Math.Round(activeW * leftRatio);
+            var gy = (int)Math.Round(ExilePulse2.App.Services.RitualGridDetector.ReferenceGridTopKeyboardMouse * scale);
+
+            using var bmp = RenderSyntheticRitualOrStashFrame(w, h, gx, gy, expectedCell, rows: 10, withCandles: true);
+            var det = ExilePulse2.App.Services.RitualGridDetector.Detect(bmp);
+
+            Assert.True(det.IsPresent, $"Failed to detect Ritual 12x10 grid at {w}x{h}");
+            Assert.InRange(det.GridLeftPx, gx - 3.0, gx + 3.0);
+            Assert.InRange(det.GridTopPx, gy - 3.0, gy + 3.0);
+            Assert.InRange(det.CellSizePx, expectedCell * 0.97, expectedCell * 1.03);
+
+            // Occupied items seeded: (col 0..1, row 0..1) 2x2 Helmet, (col 2, row 0..3) 1x4 Sceptre, (col 0, row 9) 1x1 Omen
+            Assert.True(det.Occupied[0, 0] && det.Occupied[1, 1]);
+            Assert.True(det.Occupied[0, 2] && det.Occupied[3, 2]);
+            Assert.True(det.Occupied[9, 0]);
+            // Empty cell (row 2, col 9) has a bright white cursor arrow drawn on black ground -> must NOT trigger false positive!
+            Assert.False(det.Occupied[2, 9], $"White mouse cursor on empty cell triggered false occupancy at {w}x{h}");
+            Assert.Equal(9, det.OccupiedCellCount);
+        }
+
+        // 2. Reject 12x12 Hideout Stash / Gamble grid (rows continue to 12 with no Ritual candles)
+        using (var stashBmp = RenderSyntheticRitualOrStashFrame(2560, 1440, 200, 356, 70.18, rows: 12, withCandles: false))
+        {
+            var stashDet = ExilePulse2.App.Services.RitualGridDetector.Detect(stashBmp);
+            Assert.False(stashDet.IsPresent);
+        }
+
+        // 3. Verify PoE 2 item class footprints (1x1 Omen, 2x1 Belt, 1x2 Flask/Tablet, 2x2 Helmet, 2x3 Body Armour, 1x3..2x4 Sceptre)
+        var omenFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Currency, ItemClassRaw = "Omen" });
+        Assert.True(omenFp.IsFixed && omenFp.MinCols == 1 && omenFp.MinRows == 1);
+
+        var beltFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, ItemClassRaw = "Belts" });
+        Assert.True(beltFp.IsFixed && beltFp.MinCols == 2 && beltFp.MinRows == 1);
+
+        var chestFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, ItemClassRaw = "Body Armours" });
+        Assert.True(chestFp.IsFixed && chestFp.MinCols == 2 && chestFp.MinRows == 3);
+
+        var sceptreFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, ItemClassRaw = "Sceptres" });
+        Assert.False(sceptreFp.IsFixed);
+        Assert.Equal((1, 3, 2, 4), (sceptreFp.MinCols, sceptreFp.MinRows, sceptreFp.MaxCols, sceptreFp.MaxRows));
+    }
+
+    private static System.Drawing.Bitmap RenderSyntheticRitualOrStashFrame(
+        int width,
+        int height,
+        int gridX,
+        int gridY,
+        double cellPx,
+        int rows,
+        bool withCandles)
+    {
+        var bmp = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = System.Drawing.Graphics.FromImage(bmp);
+        g.Clear(System.Drawing.Color.FromArgb(14, 15, 18));
+
+        // Fill dark grid interior
+        var gw = (int)Math.Round(12 * cellPx);
+        var gh = (int)Math.Round(rows * cellPx);
+        using (var gridBg = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(8, 8, 10)))
+            g.FillRectangle(gridBg, gridX, gridY, gw, gh);
+
+        // Seed navy-blue occupied item slots: 2x2 at (0,0), 1x4 at (2,0), 1x1 at (0,9)
+        using (var navy = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(16, 22, 56)))
+        {
+            void FillSlot(int c, int r, int cw, int rh) =>
+                g.FillRectangle(
+                    navy,
+                    (int)Math.Round(gridX + c * cellPx + 2),
+                    (int)Math.Round(gridY + r * cellPx + 2),
+                    (int)Math.Round(cw * cellPx - 3),
+                    (int)Math.Round(rh * cellPx - 3));
+
+            FillSlot(0, 0, 2, 2);
+            FillSlot(2, 0, 1, 4);
+            FillSlot(0, 9, 1, 1);
+        }
+
+        // Draw crisp periodic 12-col x N-row cell borders
+        using (var borderPen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(52, 50, 48), 1f))
+        {
+            for (var c = 0; c <= 12; c++)
+            {
+                var lx = (int)Math.Round(gridX + c * cellPx);
+                g.DrawLine(borderPen, lx, gridY, lx, gridY + gh);
+            }
+            for (var r = 0; r <= rows; r++)
+            {
+                var ly = (int)Math.Round(gridY + r * cellPx);
+                g.DrawLine(borderPen, gridX, ly, gridX + gw, ly);
+            }
+        }
+
+        // Draw a small white mouse cursor triangle on empty cell (col 9, row 2) (~3% area)
+        using (var white = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(240, 240, 240)))
+        {
+            var cx = (int)Math.Round(gridX + 9.35 * cellPx);
+            var cy = (int)Math.Round(gridY + 2.35 * cellPx);
+            var sz = Math.Max(3, (int)Math.Round(cellPx * 0.14));
+            g.FillRectangle(white, cx, cy, sz, sz);
+        }
+
+        // Draw warm Ritual candles at bottom-left and bottom-right below row 9
+        if (withCandles)
+        {
+            using var flame = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(235, 145, 35));
+            var cSize = Math.Max(6, (int)Math.Round(cellPx * 0.45));
+            var cy = (int)Math.Round(gridY + 9.75 * cellPx);
+            g.FillRectangle(flame, Math.Max(0, gridX - cSize / 2), Math.Min(height - cSize, cy), cSize, cSize);
+            g.FillRectangle(flame, Math.Min(width - cSize, gridX + gw - cSize / 2), Math.Min(height - cSize, cy), cSize, cSize);
+        }
+
+        return bmp;
+    }
 }

@@ -1,0 +1,106 @@
+<Window x:Class="ExilePulse2.App.Views.RitualGridOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ExilePulse 2 Ritual HUD"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False"
+        Focusable="False"
+        FontFamily="{StaticResource AppleUiFont}">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <!-- Resolution-independent 12x10 normalized grid stage (100x100 virtual units per cell -> 1200x1000) -->
+    <Viewbox Stretch="Fill" IsHitTestVisible="False">
+        <Canvas Width="1200" Height="1000" IsHitTestVisible="False">
+
+            <!-- Per-Item Slot Highlights & Price Badges -->
+            <ItemsControl ItemsSource="{Binding Slots}" IsHitTestVisible="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <Canvas Width="1200" Height="1000" IsHitTestVisible="False" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemContainerStyle>
+                    <Style TargetType="ContentPresenter">
+                        <Setter Property="Canvas.Left" Value="{Binding CanvasLeft}" />
+                        <Setter Property="Canvas.Top" Value="{Binding CanvasTop}" />
+                    </Style>
+                </ItemsControl.ItemContainerStyle>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Width="{Binding CanvasWidth}"
+                              Height="{Binding CanvasHeight}"
+                              IsHitTestVisible="False">
+
+                            <!-- Slot Highlight Frame -->
+                            <Border Margin="2.5"
+                                    CornerRadius="8"
+                                    BorderBrush="{Binding FrameBrush}"
+                                    BorderThickness="{Binding FrameThickness}"
+                                    Background="{Binding TintBrush}"
+                                    IsHitTestVisible="False" />
+
+                            <!-- Top-Left TOP Badge for #1 Pick -->
+                            <Border Visibility="{Binding IsTopPick, Converter={StaticResource BoolToVis}}"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    Margin="5,5,0,0"
+                                    Background="#E6162E1E"
+                                    BorderBrush="#FF30D158"
+                                    BorderThickness="1.5"
+                                    CornerRadius="6"
+                                    Padding="6,1.5"
+                                    IsHitTestVisible="False">
+                                <TextBlock Text="★ ТОП"
+                                           Foreground="#FF4AE371"
+                                           FontSize="15"
+                                           FontWeight="Bold" />
+                            </Border>
+
+                            <!-- Bottom-Centered Liquid Glass Price Capsule -->
+                            <Border HorizontalAlignment="Center"
+                                    VerticalAlignment="Bottom"
+                                    Margin="2,0,2,4"
+                                    Background="{Binding PillBgBrush}"
+                                    BorderBrush="{Binding PillBorderBrush}"
+                                    BorderThickness="1.4"
+                                    CornerRadius="8"
+                                    Padding="8,2.5"
+                                    IsHitTestVisible="False">
+                                <TextBlock Text="{Binding PriceLabel}"
+                                           Foreground="{Binding PillFgBrush}"
+                                           FontSize="18.5"
+                                           FontWeight="Bold"
+                                           TextAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Compact Non-Intrusive Summary Banner in Empty Top-Right Corner of Grid -->
+            <Border Canvas.Right="8"
+                    Canvas.Top="8"
+                    Visibility="{Binding ShowSummaryBadge, Converter={StaticResource BoolToVis}}"
+                    Background="#E814161D"
+                    BorderBrush="#55FFFFFF"
+                    BorderThickness="1.4"
+                    CornerRadius="10"
+                    Padding="12,5"
+                    IsHitTestVisible="False">
+                <TextBlock Text="{Binding SummaryText}"
+                           Foreground="#F5F5F7"
+                           FontSize="17"
+                           FontWeight="SemiBold" />
+            </Border>
+        </Canvas>
+    </Viewbox>
+</Window>

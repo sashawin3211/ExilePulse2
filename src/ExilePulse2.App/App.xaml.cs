@@ -25,6 +25,8 @@ public partial class App : System.Windows.Application
     private PoeNinjaExchangeService _ninja = null!;
     private Poe2TradeApiClient _tradeClient = null!;
     private ScreenRuneshapeOcrService _runeshapeOcr = null!;
+    private RitualGridOverlayWindow _ritualHudWindow = null!;
+    private RitualScannerService _ritualScanner = null!;
     private GitHubUpdateService _updateService = null!;
 
     private OverlayViewModel _overlayVm = null!;
@@ -82,9 +84,18 @@ public partial class App : System.Windows.Application
 
         _overlayWindow = new PriceOverlayWindow(_overlayVm);
         _overlayWindow.ShouldHoldOpenWhileCtrl = () => _config.KeepOverlayWhileCtrlHeld && (_hooks?.IsCtrlPhysicallyHeld() ?? false);
+        _ritualHudWindow = new RitualGridOverlayWindow();
 
         SetupTrayIcon();
         SetupGlobalHooks();
+        _ritualScanner = new RitualScannerService(
+            _config,
+            cacheDir,
+            _metadata,
+            _ninja,
+            _tradeClient,
+            _hooks!,
+            _ritualHudWindow);
         SetupNinjaAutoRefresh();
 
         if (_config.AutoOpenDashboardOnFirstRun)
@@ -140,17 +151,43 @@ public partial class App : System.Windows.Application
             AllowCtrlDOutsideGame = () => _config.AllowCtrlDOutsideGame,
             IsOverlayOpen = () => _overlayWindow.IsVisible,
             IsOverlayPinned = () => _overlayVm.IsPinned,
+            IsRitualOverlayOpen = () => _ritualHudWindow.IsVisible,
             EnableCtrlWheelStashScroll = () => _config.EnableCtrlWheelStashScroll,
             EnableHideoutCommand = () => _config.EnableHideoutCommand
         };
 
         _hooks.PriceCheckTriggered += forcePinned => _ = HandlePriceCheckTriggerAsync(forcePinned);
+        _hooks.RitualScanTriggered += () => _ = HandleRitualScanTriggerAsync();
+        _hooks.LeftMouseClickedInGame += pt => _ritualHudWindow.HandleInGameLeftClick(pt);
         _hooks.ToggleDashboardRequested += ToggleDashboard;
         _hooks.OpenWikiRequested += () => _overlayVm.OpenInWiki();
         _hooks.OpenTradeBrowserRequested += () => _overlayVm.OpenInTradeBrowser();
-        _hooks.EscapeRequested += () => _overlayWindow.DismissOverlay();
+        _hooks.EscapeRequested += () =>
+        {
+            _ritualScanner?.CancelAndDismiss();
+            _overlayWindow.DismissOverlay();
+        };
         _hooks.HideoutRequested += () => _ = _hooks.SendChatCommandToGameAsync("/hideout");
         _hooks.Install();
+    }
+
+    private async Task HandleRitualScanTriggerAsync()
+    {
+        if (_copyInFlight)
+            return;
+
+        _copyInFlight = true;
+        try
+        {
+            if (_overlayWindow.IsVisible)
+                _overlayWindow.DismissOverlay();
+
+            await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: true);
+        }
+        finally
+        {
+            _copyInFlight = false;
+        }
     }
 
     private async Task HandlePriceCheckTriggerAsync(bool forcePinned)
@@ -175,7 +212,11 @@ public partial class App : System.Windows.Application
 
             if (copyRes.InGame && !copyRes.CopiedFresh)
             {
-                // Fallback to WinRT screen OCR for non-copyable PoE 2 panels like Expedition "Runeshape Combinations"
+                // 1. Check for open Ritual Favours 12x10 grid first (e.g. pressing Ctrl+D right after clicking Reroll or on empty Favours cells)
+                if (await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: false))
+                    return;
+
+                // 2. Fallback to WinRT screen OCR for non-copyable PoE 2 panels like Expedition "Runeshape Combinations"
                 var scan = await _runeshapeOcr.ScanForegroundRuneshapeAsync(
                     _ninja.Snapshot,
                     ru => _metadata.TryTranslateToEnglishBase(ru, out var enBase)
@@ -283,7 +324,11 @@ public partial class App : System.Windows.Application
             _dashboardWindow.OpenSettingsTab();
             _ = _dashboardVm.CheckForUpdatesAsync(manual: true);
         }));
-        menu.Items.Add("Закрыть оверлей", null, (_, _) => Dispatcher.BeginInvoke(() => _overlayWindow.DismissOverlay()));
+        menu.Items.Add("Закрыть оверлей", null, (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            _ritualScanner?.CancelAndDismiss();
+            _overlayWindow.DismissOverlay();
+        }));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => Dispatcher.BeginInvoke(ExitApplication));
 
@@ -309,6 +354,7 @@ public partial class App : System.Windows.Application
 
         _dashboardWindow.AllowRealClose = true;
         _dashboardWindow.Close();
+        _ritualHudWindow.Close();
         _overlayWindow.Close();
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
