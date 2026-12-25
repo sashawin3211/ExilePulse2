@@ -844,8 +844,8 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         var cfg = new AppConfig { SmartInitialSearch = true };
         var vm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
 
-        // Verify default debounce is 1000 ms (1 second)
-        Assert.Equal(1000, vm.SearchDebounceMs);
+        // Verify default debounce is 3000 ms (3 seconds)
+        Assert.Equal(3000, vm.SearchDebounceMs);
 
         // Use 350ms window in unit test for fast deterministic assertions while exercising exact debounce + flush code paths
         vm.SearchDebounceMs = 350;

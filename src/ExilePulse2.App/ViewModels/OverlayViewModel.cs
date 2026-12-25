@@ -723,7 +723,7 @@ public sealed class OverlayViewModel : ObservableBase
     private bool _suppressAutoSearch;
     private int _searchSeq;
 
-    public int SearchDebounceMs { get; set; } = 1000;
+    public int SearchDebounceMs { get; set; } = 3000;
 
     private bool _hasPendingSearch;
     public bool HasPendingSearch
