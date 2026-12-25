@@ -42,13 +42,13 @@ public partial class PriceOverlayWindow : Window
 
         if (!IsVisible)
         {
-            // Position near cursor BEFORE showing so there is zero frame flicker
-            PositionNearCursor(cursorPx);
+            // Dock at fixed top position (Exiled Exchange 2 style) BEFORE showing so there is zero frame flicker
+            PositionDockedAtTop(cursorPx);
             Show();
         }
         else
         {
-            PositionNearCursor(cursorPx);
+            PositionDockedAtTop(cursorPx);
         }
 
         NativeOverlayHooks.ApplyToolWindowStyle(this, noActivate: !forcePinned);
@@ -69,12 +69,12 @@ public partial class PriceOverlayWindow : Window
 
         if (!IsVisible)
         {
-            PositionNearCursor(cursorPx);
+            PositionDockedAtTop(cursorPx);
             Show();
         }
         else
         {
-            PositionNearCursor(cursorPx);
+            PositionDockedAtTop(cursorPx);
         }
 
         NativeOverlayHooks.ApplyToolWindowStyle(this, noActivate: !forcePinned);
@@ -95,7 +95,7 @@ public partial class PriceOverlayWindow : Window
         Hide();
     }
 
-    private void PositionNearCursor(NativeOverlayHooks.POINT cursorPx)
+    private void PositionDockedAtTop(NativeOverlayHooks.POINT cursorPx)
     {
         var dpi = VisualTreeHelper.GetDpi(this);
         var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
@@ -103,32 +103,38 @@ public partial class PriceOverlayWindow : Window
 
         var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(cursorPx.X, cursorPx.Y));
         var work = screen.WorkingArea;
+        var workDips = new Rect(
+            work.Left / scaleX,
+            work.Top / scaleY,
+            work.Width / scaleX,
+            work.Height / scaleY);
 
-        var workLeft = work.Left / scaleX;
-        var workTop = work.Top / scaleY;
-        var workRight = work.Right / scaleX;
-        var workBottom = work.Bottom / scaleY;
+        var viewportDips = workDips;
+        if (NativeOverlayHooks.IsPoe2Foreground() &&
+            NativeOverlayHooks.TryGetForegroundWindowBounds(out var fgPx) &&
+            fgPx.Width >= 640 &&
+            fgPx.Height >= 480)
+        {
+            var fgDips = new Rect(
+                fgPx.Left / scaleX,
+                fgPx.Top / scaleY,
+                fgPx.Width / scaleX,
+                fgPx.Height / scaleY);
+            fgDips.Intersect(workDips);
+            if (!fgDips.IsEmpty && fgDips.Width >= 400 && fgDips.Height >= 360)
+                viewportDips = fgDips;
+        }
 
         var cursorDipX = cursorPx.X / scaleX;
-        var cursorDipY = cursorPx.Y / scaleY;
+        var placement = OverlayPositionCalculator.ComputeDockedTopPosition(
+            viewportDips,
+            workDips,
+            cursorDipX,
+            ViewModel.UiScale);
 
-        var scale = Math.Clamp(ViewModel.UiScale, 1.0, 2.5);
-        MaxHeight = Math.Max(420, workBottom - workTop - 24);
-
-        var estW = ActualWidth > 80 ? ActualWidth : 504 * scale;
-        var estH = ActualHeight > 120 ? ActualHeight : 520 * scale;
-        var cursorOffset = 18 * scale;
-
-        var targetX = cursorDipX + cursorOffset;
-        if (targetX + estW > workRight - 8)
-            targetX = cursorDipX - estW - cursorOffset;
-
-        var targetY = cursorDipY - 40 * scale;
-        targetX = Math.Clamp(targetX, workLeft + 8, Math.Max(workLeft + 8, workRight - estW - 8));
-        targetY = Math.Clamp(targetY, workTop + 8, Math.Max(workTop + 8, workBottom - estH - 8));
-
-        Left = targetX;
-        Top = targetY;
+        MaxHeight = placement.MaxWindowHeightDips;
+        Left = placement.WindowLeftDips;
+        Top = placement.WindowTopDips;
     }
 
     private void ClampIntoScreenDips()
@@ -141,8 +147,8 @@ public partial class PriceOverlayWindow : Window
         var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
         var centerPx = new System.Drawing.Point(
-            (int)((Left + ActualWidth * 0.5) * scaleX),
-            (int)((Top + ActualHeight * 0.5) * scaleY));
+            (int)((Left + Math.Max(100, ActualWidth) * 0.5) * scaleX),
+            (int)((Top + 40) * scaleY));
         var work = System.Windows.Forms.Screen.FromPoint(centerPx).WorkingArea;
 
         var workLeft = work.Left / scaleX;
@@ -150,12 +156,18 @@ public partial class PriceOverlayWindow : Window
         var workRight = work.Right / scaleX;
         var workBottom = work.Bottom / scaleY;
 
-        MaxHeight = Math.Max(420, workBottom - workTop - 24);
+        var clampedTop = Math.Clamp(Top, workTop, Math.Max(workTop, workBottom - 420.0));
+        Top = clampedTop;
+        MaxHeight = Math.Max(420.0, workBottom - Top - 4.0);
 
-        if (Left + ActualWidth > workRight - 6)
-            Left = Math.Max(workLeft + 6, workRight - ActualWidth - 6);
-        if (Top + ActualHeight > workBottom - 6)
-            Top = Math.Max(workTop + 6, workBottom - ActualHeight - 6);
+        var scale = Math.Clamp(ViewModel.UiScale, 1.0, 2.5);
+        var shadowPadX = OverlayPositionCalculator.ShadowMarginXUnscaled * scale;
+        if (ActualWidth > 80)
+        {
+            var visibleRight = Left + ActualWidth - shadowPadX;
+            if (visibleRight > workRight - 6)
+                Left = Math.Max(workLeft - shadowPadX + 6, workRight - ActualWidth + shadowPadX - 6);
+        }
     }
 
     private void AutoCloseTimer_Tick(object? sender, EventArgs e)
@@ -169,26 +181,28 @@ public partial class PriceOverlayWindow : Window
         if ((DateTime.UtcNow - _shownAtUtc).TotalMilliseconds < 320)
             return;
 
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        var scale = Math.Clamp(ViewModel.UiScale, 1.0, 2.5);
+
         var cur = NativeOverlayHooks.GetCursorScreenPosition();
         var dxTrig = cur.X - _triggerCursorPx.X;
         var dyTrig = cur.Y - _triggerCursorPx.Y;
         var distFromTrigger = Math.Sqrt(dxTrig * dxTrig + dyTrig * dyTrig);
-        if (distFromTrigger > 45)
+        var closeThresholdPx = 42.0 * scale * sx;
+        if (distFromTrigger > closeThresholdPx)
             _cursorLeftInitialZone = true;
 
         if (!_cursorLeftInitialZone)
             return;
-
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
         var winLeftPx = Left * sx;
         var winTopPx = Top * sy;
         var winRightPx = (Left + ActualWidth) * sx;
         var winBottomPx = (Top + ActualHeight) * sy;
 
-        const double marginPx = 90.0;
+        var marginPx = 75.0 * scale * sx;
         var insideWithMargin = cur.X >= winLeftPx - marginPx &&
                                cur.X <= winRightPx + marginPx &&
                                cur.Y >= winTopPx - marginPx &&

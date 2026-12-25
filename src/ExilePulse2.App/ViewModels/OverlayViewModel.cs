@@ -236,6 +236,20 @@ public sealed class ModFilterItemVm : ObservableBase
 
     public string DomainLabel => IsVariantTag ? "VARIANT" : _model.DomainLabel;
     public string DomainLabelLower => IsVariantTag ? "variant" : _model.DomainLabel.ToLowerInvariant();
+    public bool ShowDomainBadge => IsVariantTag || _model.Domain != ModDomain.Explicit;
+
+    public string ModRowTooltip
+    {
+        get
+        {
+            var parts = new List<string>(3) { DomainLabel };
+            if (!string.IsNullOrEmpty(TierTag))
+                parts.Add(TierTag);
+            if (HasRollValue)
+                parts.Add($"roll {RollValueText}");
+            return string.Join(" · ", parts);
+        }
+    }
 
     public string TierTag => _model.TierTag;
     public int TierNumber
@@ -340,6 +354,8 @@ public sealed class ModFilterItemVm : ObservableBase
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(DomainLabel));
                 OnPropertyChanged(nameof(DomainLabelLower));
+                OnPropertyChanged(nameof(ShowDomainBadge));
+                OnPropertyChanged(nameof(ModRowTooltip));
                 OnPropertyChanged(nameof(DomainBadgeBrush));
                 OnPropertyChanged(nameof(DomainBadgeFgBrush));
                 OnPropertyChanged(nameof(FracturedPillBorder));
@@ -375,10 +391,11 @@ public sealed class ModFilterItemVm : ObservableBase
                     return new SolidColorBrush(WpfColor.FromRgb(255, 240, 217));
                 return _model.Domain switch
                 {
+                    ModDomain.Implicit => new SolidColorBrush(WpfColor.FromRgb(232, 240, 254)),
                     ModDomain.Fractured => new SolidColorBrush(WpfColor.FromRgb(255, 240, 194)),
                     ModDomain.Desecrated => new SolidColorBrush(WpfColor.FromRgb(227, 247, 236)),
                     ModDomain.Crafted or ModDomain.Rune => new SolidColorBrush(WpfColor.FromRgb(229, 241, 255)),
-                    ModDomain.Enchant => new SolidColorBrush(WpfColor.FromRgb(243, 232, 255)),
+                    ModDomain.Enchant or ModDomain.Sanctum or ModDomain.Skill => new SolidColorBrush(WpfColor.FromRgb(243, 232, 255)),
                     ModDomain.Pseudo => new SolidColorBrush(WpfColor.FromRgb(235, 235, 240)),
                     _ => WpfBrushes.Transparent
                 };
@@ -389,10 +406,11 @@ public sealed class ModFilterItemVm : ObservableBase
 
             return _model.Domain switch
             {
+                ModDomain.Implicit => new SolidColorBrush(WpfColor.FromRgb(28, 44, 78)),
                 ModDomain.Fractured => new SolidColorBrush(WpfColor.FromRgb(236, 201, 75)),
                 ModDomain.Desecrated => new SolidColorBrush(WpfColor.FromRgb(22, 62, 42)),
                 ModDomain.Crafted or ModDomain.Rune => new SolidColorBrush(WpfColor.FromRgb(24, 58, 96)),
-                ModDomain.Enchant => new SolidColorBrush(WpfColor.FromRgb(62, 38, 86)),
+                ModDomain.Enchant or ModDomain.Sanctum or ModDomain.Skill => new SolidColorBrush(WpfColor.FromRgb(62, 38, 86)),
                 ModDomain.Pseudo => new SolidColorBrush(WpfColor.FromRgb(56, 56, 62)),
                 _ => WpfBrushes.Transparent
             };
@@ -409,10 +427,11 @@ public sealed class ModFilterItemVm : ObservableBase
                     return new SolidColorBrush(WpfColor.FromRgb(154, 78, 0));
                 return _model.Domain switch
                 {
+                    ModDomain.Implicit => new SolidColorBrush(WpfColor.FromRgb(29, 78, 216)),
                     ModDomain.Fractured => new SolidColorBrush(WpfColor.FromRgb(138, 75, 0)),
                     ModDomain.Desecrated => new SolidColorBrush(WpfColor.FromRgb(20, 108, 59)),
                     ModDomain.Crafted or ModDomain.Rune => new SolidColorBrush(WpfColor.FromRgb(0, 91, 181)),
-                    ModDomain.Enchant => new SolidColorBrush(WpfColor.FromRgb(110, 44, 168)),
+                    ModDomain.Enchant or ModDomain.Sanctum or ModDomain.Skill => new SolidColorBrush(WpfColor.FromRgb(110, 44, 168)),
                     ModDomain.Pseudo => new SolidColorBrush(WpfColor.FromRgb(81, 81, 84)),
                     _ => new SolidColorBrush(WpfColor.FromRgb(110, 110, 115))
                 };
@@ -423,10 +442,11 @@ public sealed class ModFilterItemVm : ObservableBase
 
             return _model.Domain switch
             {
+                ModDomain.Implicit => new SolidColorBrush(WpfColor.FromRgb(147, 197, 253)),
                 ModDomain.Fractured => new SolidColorBrush(WpfColor.FromRgb(20, 20, 24)),
                 ModDomain.Desecrated => new SolidColorBrush(WpfColor.FromRgb(110, 231, 160)),
                 ModDomain.Crafted or ModDomain.Rune => new SolidColorBrush(WpfColor.FromRgb(120, 194, 255)),
-                ModDomain.Enchant => new SolidColorBrush(WpfColor.FromRgb(216, 180, 254)),
+                ModDomain.Enchant or ModDomain.Sanctum or ModDomain.Skill => new SolidColorBrush(WpfColor.FromRgb(216, 180, 254)),
                 ModDomain.Pseudo => new SolidColorBrush(WpfColor.FromRgb(209, 209, 214)),
                 _ => new SolidColorBrush(WpfColor.FromRgb(142, 142, 147))
             };

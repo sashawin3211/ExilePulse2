@@ -16,8 +16,8 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </Window.Resources>
 
-    <!-- Root scaled container with margin for clean soft elevation shadow -->
-    <Grid Margin="16">
+    <!-- Root scaled container docked at top (Exiled Exchange 2 placement) -->
+    <Grid Margin="16,6,16,18">
         <Grid.LayoutTransform>
             <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}" />
         </Grid.LayoutTransform>
@@ -37,7 +37,7 @@
         </Border>
 
         <!-- Sibling 2: Apple Liquid Glass / HIG Surface -->
-        <Border Width="472"
+        <Border Width="496"
                 CornerRadius="22"
                 Background="{DynamicResource AppleWindowGlassBrush}"
                 BorderBrush="{DynamicResource AppleWindowSpecularBorderBrush}"
@@ -47,6 +47,7 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -55,7 +56,7 @@
                       Background="Transparent"
                       MouseLeftButtonDown="Header_MouseLeftButtonDown"
                       Cursor="SizeAll"
-                      Margin="16,12,14,8">
+                      Margin="16,10,14,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -232,11 +233,8 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Scrollable Apple Content Stage -->
-                <ScrollViewer Grid.Row="1"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,2,16,16">
+                <!-- Pinned Top Stage: Item Info + Chips + ALL Modifiers (always 100% visible, zero inner scrolling) + Trade Toolbar -->
+                <StackPanel Grid.Row="1" Margin="16,2,16,0">
 
                         <!-- Item Identity Inset Card -->
                         <Border Visibility="{Binding ShowFilterNameBar, Converter={StaticResource BoolToVis}}"
@@ -614,149 +612,140 @@
                                     </Border>
                                 </Grid>
 
-                                <!-- Inset Grouped Modifiers Card -->
+                                <!-- Inset Grouped Modifiers Card (NO ScrollViewer / NO MaxHeight — all mods visible at once!) -->
                                 <Border Background="{DynamicResource AppleGroupCardBgBrush}"
                                         BorderBrush="{DynamicResource AppleGroupCardBorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="14">
-                                    <ScrollViewer MaxHeight="215" VerticalScrollBarVisibility="Auto">
-                                        <ItemsControl ItemsSource="{Binding VisibleMods}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Border BorderBrush="{DynamicResource AppleDividerBrush}"
-                                                            BorderThickness="0,0,0,1"
-                                                            Padding="10,7">
-                                                        <Grid>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
+                                    <ItemsControl ItemsSource="{Binding VisibleMods}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{DynamicResource AppleDividerBrush}"
+                                                        BorderThickness="0,0,0,1"
+                                                        Padding="8,4"
+                                                        ToolTip="{Binding ModRowTooltip}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="42" />
+                                                            <ColumnDefinition Width="3" />
+                                                            <ColumnDefinition Width="42" />
+                                                        </Grid.ColumnDefinitions>
 
-                                                            <!-- Row 0: Apple Checkbox + Mod Text + Min/Max -->
-                                                            <Grid Grid.Row="0">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="44" />
-                                                                    <ColumnDefinition Width="4" />
-                                                                    <ColumnDefinition Width="44" />
-                                                                </Grid.ColumnDefinitions>
+                                                        <CheckBox Grid.Column="0"
+                                                                  IsChecked="{Binding IsChecked}"
+                                                                  IsEnabled="{Binding IsMatched}"
+                                                                  Style="{StaticResource AppleCheckBox}"
+                                                                  VerticalAlignment="Center" />
 
-                                                                <CheckBox Grid.Column="0"
-                                                                          IsChecked="{Binding IsChecked}"
-                                                                          IsEnabled="{Binding IsMatched}"
-                                                                          Style="{StaticResource AppleCheckBox}"
-                                                                          VerticalAlignment="Center" />
+                                                        <Border Grid.Column="1"
+                                                                Visibility="{Binding ShowDomainBadge, Converter={StaticResource BoolToVis}}"
+                                                                Background="{Binding DomainBadgeBrush}"
+                                                                CornerRadius="4"
+                                                                Padding="4.5,1"
+                                                                Margin="1,0,4,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DomainLabelLower}"
+                                                                       Foreground="{Binding DomainBadgeFgBrush}"
+                                                                       FontSize="9"
+                                                                       FontWeight="SemiBold" />
+                                                        </Border>
 
-                                                                <TextBlock Grid.Column="1"
-                                                                           Text="{Binding CleanText}"
-                                                                           Foreground="{DynamicResource AppleInkPrimaryBrush}"
-                                                                           Opacity="{Binding MatchOpacity}"
-                                                                           FontSize="12"
-                                                                           TextWrapping="Wrap"
-                                                                           VerticalAlignment="Center"
-                                                                           Margin="2,0,8,0" />
+                                                        <Border Grid.Column="2"
+                                                                Visibility="{Binding ShowTierPill, Converter={StaticResource BoolToVis}}"
+                                                                Background="{Binding TierBgBrush}"
+                                                                BorderBrush="{Binding TierBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="4,0.5"
+                                                                Margin="0,0,5,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding TierTag}"
+                                                                       Foreground="{Binding TierFgBrush}"
+                                                                       FontSize="9"
+                                                                       FontWeight="Bold" />
+                                                        </Border>
 
-                                                                <TextBox Grid.Column="2"
-                                                                         Tag="Min"
-                                                                         Text="{Binding FilterMinText, UpdateSourceTrigger=PropertyChanged}"
-                                                                         IsEnabled="{Binding IsMatched}"
-                                                                         Style="{StaticResource AppleModRollInput}"
-                                                                         ToolTip="Min (Колёсико ±1, Shift ±5, ПКМ — очистить)"
-                                                                         PreviewMouseDown="FilterInput_PreviewMouseDown"
-                                                                         PreviewMouseRightButtonDown="FilterInput_PreviewMouseRightButtonDown"
-                                                                         PreviewMouseWheel="FilterInput_PreviewMouseWheel" />
+                                                        <TextBlock Grid.Column="3"
+                                                                   Text="{Binding CleanText}"
+                                                                   Foreground="{DynamicResource AppleInkPrimaryBrush}"
+                                                                   Opacity="{Binding MatchOpacity}"
+                                                                   FontSize="12"
+                                                                   TextWrapping="Wrap"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="1,0,6,0" />
 
-                                                                <TextBox Grid.Column="4"
-                                                                         Tag="Max"
-                                                                         Text="{Binding FilterMaxText, UpdateSourceTrigger=PropertyChanged}"
-                                                                         IsEnabled="{Binding IsMatched}"
-                                                                         Style="{StaticResource AppleModRollInput}"
-                                                                         ToolTip="Max (Колёсико ±1, Shift ±5, ПКМ — очистить)"
-                                                                         PreviewMouseDown="FilterInput_PreviewMouseDown"
-                                                                         PreviewMouseRightButtonDown="FilterInput_PreviewMouseRightButtonDown"
-                                                                         PreviewMouseWheel="FilterInput_PreviewMouseWheel" />
-                                                            </Grid>
+                                                        <Border Grid.Column="4"
+                                                                Visibility="{Binding IsUnscalable, Converter={StaticResource BoolToVis}}"
+                                                                Background="{DynamicResource AppleAmberTintBgBrush}"
+                                                                BorderBrush="{DynamicResource AppleAmberBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="4.5,0.5"
+                                                                Margin="0,0,4,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="Unscalable"
+                                                                       Foreground="{DynamicResource AppleAmberBrush}"
+                                                                       FontSize="9"
+                                                                       FontWeight="SemiBold" />
+                                                        </Border>
 
-                                                            <!-- Row 1: Domain capsule, Tier, Unscalable, roll, [F] -->
-                                                            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="24,3.5,0,0">
-                                                                <Border Background="{Binding DomainBadgeBrush}"
-                                                                        CornerRadius="5"
-                                                                        Padding="5,1"
-                                                                        Margin="0,0,5,0"
-                                                                        VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding DomainLabelLower}"
-                                                                               Foreground="{Binding DomainBadgeFgBrush}"
-                                                                               FontSize="9.5"
-                                                                               FontWeight="SemiBold" />
-                                                                </Border>
+                                                        <Button Grid.Column="5"
+                                                                Visibility="{Binding CanToggleFractured, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding ToggleFracturedCommand}"
+                                                                Background="{Binding FracturedPillBackground}"
+                                                                BorderBrush="{Binding FracturedPillBorder}"
+                                                                BorderThickness="1"
+                                                                Foreground="{Binding FracturedPillForeground}"
+                                                                Cursor="Hand"
+                                                                Margin="0,0,5,0"
+                                                                VerticalAlignment="Center"
+                                                                ToolTip="{Binding FracturedToolTip}">
+                                                            <Button.Template>
+                                                                <ControlTemplate TargetType="Button">
+                                                                    <Border Background="{TemplateBinding Background}"
+                                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                                            CornerRadius="4"
+                                                                            Padding="4.5,0.5">
+                                                                        <TextBlock Text="F"
+                                                                                   Foreground="{TemplateBinding Foreground}"
+                                                                                   FontSize="9"
+                                                                                   FontWeight="Bold" />
+                                                                    </Border>
+                                                                </ControlTemplate>
+                                                            </Button.Template>
+                                                        </Button>
 
-                                                                <Border Visibility="{Binding ShowTierPill, Converter={StaticResource BoolToVis}}"
-                                                                        Background="{Binding TierBgBrush}"
-                                                                        BorderBrush="{Binding TierBorderBrush}"
-                                                                        BorderThickness="1"
-                                                                        CornerRadius="5"
-                                                                        Padding="5,0.5"
-                                                                        Margin="0,0,5,0"
-                                                                        VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding TierTag}"
-                                                                               Foreground="{Binding TierFgBrush}"
-                                                                               FontSize="9.5"
-                                                                               FontWeight="Bold" />
-                                                                </Border>
+                                                        <TextBox Grid.Column="6"
+                                                                 Tag="Min"
+                                                                 Text="{Binding FilterMinText, UpdateSourceTrigger=PropertyChanged}"
+                                                                 IsEnabled="{Binding IsMatched}"
+                                                                 Style="{StaticResource AppleModRollInput}"
+                                                                 ToolTip="Min (Колёсико ±1, Shift ±5, ПКМ — очистить)"
+                                                                 PreviewMouseDown="FilterInput_PreviewMouseDown"
+                                                                 PreviewMouseRightButtonDown="FilterInput_PreviewMouseRightButtonDown"
+                                                                 PreviewMouseWheel="FilterInput_PreviewMouseWheel" />
 
-                                                                <Border Visibility="{Binding IsUnscalable, Converter={StaticResource BoolToVis}}"
-                                                                        Background="{DynamicResource AppleAmberTintBgBrush}"
-                                                                        BorderBrush="{DynamicResource AppleAmberBrush}"
-                                                                        BorderThickness="1"
-                                                                        CornerRadius="5"
-                                                                        Padding="5,0.5"
-                                                                        Margin="0,0,5,0"
-                                                                        VerticalAlignment="Center">
-                                                                    <TextBlock Text="Unscalable"
-                                                                               Foreground="{DynamicResource AppleAmberBrush}"
-                                                                               FontSize="9.5"
-                                                                               FontWeight="SemiBold" />
-                                                                </Border>
-
-                                                                <TextBlock Visibility="{Binding HasRollValue, Converter={StaticResource BoolToVis}}"
-                                                                           Text="{Binding RollValueText, StringFormat='roll {0}'}"
-                                                                           Foreground="{DynamicResource AppleInkMutedBrush}"
-                                                                           FontSize="10"
-                                                                           VerticalAlignment="Center"
-                                                                           Margin="0,0,6,0" />
-
-                                                                <Button Visibility="{Binding CanToggleFractured, Converter={StaticResource BoolToVis}}"
-                                                                        Command="{Binding ToggleFracturedCommand}"
-                                                                        Background="{Binding FracturedPillBackground}"
-                                                                        BorderBrush="{Binding FracturedPillBorder}"
-                                                                        BorderThickness="1"
-                                                                        Foreground="{Binding FracturedPillForeground}"
-                                                                        Cursor="Hand"
-                                                                        VerticalAlignment="Center"
-                                                                        ToolTip="{Binding FracturedToolTip}">
-                                                                    <Button.Template>
-                                                                        <ControlTemplate TargetType="Button">
-                                                                            <Border Background="{TemplateBinding Background}"
-                                                                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                                                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                                                                    CornerRadius="5"
-                                                                                    Padding="5,0.5">
-                                                                                <TextBlock Text="F"
-                                                                                           Foreground="{TemplateBinding Foreground}"
-                                                                                           FontSize="9.5"
-                                                                                           FontWeight="Bold" />
-                                                                            </Border>
-                                                                        </ControlTemplate>
-                                                                    </Button.Template>
-                                                                </Button>
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
+                                                        <TextBox Grid.Column="8"
+                                                                 Tag="Max"
+                                                                 Text="{Binding FilterMaxText, UpdateSourceTrigger=PropertyChanged}"
+                                                                 IsEnabled="{Binding IsMatched}"
+                                                                 Style="{StaticResource AppleModRollInput}"
+                                                                 ToolTip="Max (Колёсико ±1, Shift ±5, ПКМ — очистить)"
+                                                                 PreviewMouseDown="FilterInput_PreviewMouseDown"
+                                                                 PreviewMouseRightButtonDown="FilterInput_PreviewMouseRightButtonDown"
+                                                                 PreviewMouseWheel="FilterInput_PreviewMouseWheel" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </Border>
 
                                 <!-- Hidden Mods Toggle & Unmatched Warning -->
@@ -1063,6 +1052,13 @@
                             </Border>
                         </StackPanel>
 
+                </StackPanel>
+
+                <!-- Scrollable Results Stage ONLY (Listings / Currency Exchange / Expedition OCR) -->
+                <ScrollViewer Grid.Row="2"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="16,0,16,14">
                         <!-- RESULTS: Expedition OCR | Currency Exchange | Item Trade -->
                         <StackPanel>
                             <!-- Expedition Runeshape Combinations OCR -->

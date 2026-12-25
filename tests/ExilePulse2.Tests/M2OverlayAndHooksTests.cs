@@ -999,4 +999,91 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.DoesNotContain("ClipToBounds=\"True\"", dashXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("ClipToBounds=\"True\"", overlayXaml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task OverlayPosition_DocksAtTopNextToStashOrInventoryLikeExiledExchange2_AndShowsAllModsWithoutInnerScroll()
+    {
+        // 1. 4K (3840x2160 @ 100% Windows DPI, UiScale = 2.0):
+        // PoE 2 Stash/Inventory panel width = 2160 * (986 / 1600) = 1331.1 px; visible card width = 496 * 2.0 = 992 px.
+        var screen4K = new Rect(0, 0, 3840, 2160);
+
+        // Stash check (cursor in left half, X = 420): docks at top (Y = 0, visible card Y = 12), flush right of Stash (1331.1 px)
+        var stash4K = ExilePulse2.App.Views.OverlayPositionCalculator.ComputeDockedTopPosition(
+            viewportDips: screen4K,
+            workAreaDips: screen4K,
+            cursorDipX: 420,
+            uiScale: 2.0);
+        Assert.False(stash4K.IsInventorySide);
+        Assert.Equal(0.0, stash4K.WindowTopDips, 2);
+        Assert.Equal(12.0, stash4K.VisibleCardTopDips, 2);
+        Assert.Equal(2160.0 * (986.0 / 1600.0), stash4K.VisibleCardLeftDips, 2);
+
+        // Inventory check (cursor in right half, X = 3500): docks at exact same top Y, flush left of Inventory (3840 - 1331.1 - 992 = 1516.9 px)
+        var inv4K = ExilePulse2.App.Views.OverlayPositionCalculator.ComputeDockedTopPosition(
+            viewportDips: screen4K,
+            workAreaDips: screen4K,
+            cursorDipX: 3500,
+            uiScale: 2.0);
+        Assert.True(inv4K.IsInventorySide);
+        Assert.Equal(0.0, inv4K.WindowTopDips, 2);
+        Assert.Equal(12.0, inv4K.VisibleCardTopDips, 2);
+        Assert.Equal(3840.0 - 2160.0 * (986.0 / 1600.0) - (496.0 * 2.0), inv4K.VisibleCardLeftDips, 2);
+
+        // 2. 1080p (1920x1080, UiScale = 1.0) & narrow window clamping
+        var screen1080 = new Rect(0, 0, 1920, 1080);
+        var stash1080 = ExilePulse2.App.Views.OverlayPositionCalculator.ComputeDockedTopPosition(screen1080, screen1080, 300, 1.0);
+        Assert.Equal(1080.0 * (986.0 / 1600.0), stash1080.VisibleCardLeftDips, 2);
+        Assert.Equal(0.0, stash1080.WindowTopDips, 2);
+
+        var narrowWork = new Rect(0, 0, 1024, 768);
+        var clampedRight = ExilePulse2.App.Views.OverlayPositionCalculator.ComputeDockedTopPosition(narrowWork, narrowWork, 100, 2.0);
+        Assert.True(clampedRight.VisibleCardLeftDips >= 6.0);
+        Assert.True(clampedRight.VisibleCardLeftDips + 496.0 * 2.0 <= 1024.0 - 6.0 + 0.01);
+
+        // 3. Modifiers XAML layout & domain badge clarity: ZERO MaxHeight / inner ScrollViewer around VisibleMods
+        var root = GetPoe2PriceCheckerRoot();
+        var overlayXaml = File.ReadAllText(Path.Combine(root, "src", "ExilePulse2.App", "Views", "PriceOverlayWindow.xaml"));
+
+        Assert.DoesNotContain("MaxHeight=\"215\"", overlayXaml, StringComparison.Ordinal);
+        var modsIdx = overlayXaml.IndexOf("ItemsSource=\"{Binding VisibleMods}\"", StringComparison.Ordinal);
+        var scrollResultsIdx = overlayXaml.IndexOf("Grid.Row=\"2\"", StringComparison.Ordinal);
+        Assert.True(modsIdx > 0 && scrollResultsIdx > modsIdx, "VisibleMods must sit in fixed Row 1 above scrollable Row 2 results");
+
+        // 4. ModFilterItemVm hides redundant 'explicit' domain pill and shows implicit / fractured pills dynamically
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        var handler = new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"id":"s1","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = false }, meta, ninja, client, _ => { }, () => { });
+
+        const string itemTxt =
+            """
+            Item Class: Tablets
+            Rarity: Rare
+            Delirium Tablet
+            --------
+            Item Level: 80
+            --------
+            Adds a Mirror of Delirium to a Map 10 uses remaining (implicit)
+            --------
+            +90 to maximum Life
+            """;
+
+        var parsed = Poe2ClipboardParser.Parse(itemTxt, meta);
+        await vm.LoadItemAsync(parsed, forcePinned: true);
+        Assert.Equal(2, vm.VisibleMods.Count);
+
+        var implicitVm = vm.VisibleMods.First(m => m.DomainLabel == "IMPLICIT");
+        var explicitVm = vm.VisibleMods.First(m => m.DomainLabel == "EXPLICIT");
+        Assert.True(implicitVm.ShowDomainBadge);
+        Assert.False(explicitVm.ShowDomainBadge);
+
+        explicitVm.IsFractured = true;
+        Assert.True(explicitVm.ShowDomainBadge);
+        Assert.Equal("fractured", explicitVm.DomainLabelLower);
+    }
 }
