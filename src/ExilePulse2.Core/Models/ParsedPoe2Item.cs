@@ -121,16 +121,22 @@ public sealed class ParsedItemMod
 public sealed class EquipmentMetrics
 {
     public double PhysicalDps { get; set; }
+    public double RawPhysicalDps { get; set; }
     public double ElementalDps { get; set; }
     public double ChaosDps { get; set; }
     public double TotalDps { get; set; }
+    public double RawTotalDps { get; set; }
     public double AttacksPerSecond { get; set; }
     public double CritChance { get; set; }
     public double ReloadTime { get; set; }
+    public bool IsQualityNormalizedTo20 { get; set; }
 
     public int Armour { get; set; }
+    public int RawArmour { get; set; }
     public int Evasion { get; set; }
+    public int RawEvasion { get; set; }
     public int EnergyShield { get; set; }
+    public int RawEnergyShield { get; set; }
     public int BlockChance { get; set; }
     public int Spirit { get; set; }
     public int AugmentSockets { get; set; }

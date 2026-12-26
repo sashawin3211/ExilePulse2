@@ -543,6 +543,20 @@ public sealed class Poe2TradeApiClient
                     }
                 }
 
+                if (itemObj.TryGetProperty("extended", out var extObj) && extObj.ValueKind == JsonValueKind.Object)
+                {
+                    var extDps = extObj.TryGetProperty("dps", out var dpsEl) && dpsEl.TryGetDouble(out var dv) ? dv : 0.0;
+                    var extPdps = extObj.TryGetProperty("pdps", out var pdpsEl) && pdpsEl.TryGetDouble(out var pdv) ? pdv : 0.0;
+                    var extEdps = extObj.TryGetProperty("edps", out var edpsEl) && edpsEl.TryGetDouble(out var edv) ? edv : 0.0;
+                    if (extDps > 0.5)
+                    {
+                        var dpsParts = new List<string>(3) { $"DPS {extDps:0.#}" };
+                        if (extPdps > 0.5) dpsParts.Add($"pDPS {extPdps:0.#}");
+                        if (extEdps > 0.5) dpsParts.Add($"eDPS {extEdps:0.#}");
+                        mods.Add($"[{string.Join(" · ", dpsParts)}]");
+                    }
+                }
+
                 // PoE 2 returns mods as JSON objects with "description" (and [Key|Display] links) OR plain strings!
                 foreach (var modArrayName in new[] { "runeMods", "enchantMods", "implicitMods", "fracturedMods", "desecratedMods", "explicitMods" })
                 {

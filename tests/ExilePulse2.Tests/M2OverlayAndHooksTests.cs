@@ -735,6 +735,7 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Rapture Bliss
             Expert Feathered Tiara
             --------
+            Quality: +20% (augmented)
             Energy Shield: 200 (augmented)
             --------
             Item Level: 82
@@ -1344,5 +1345,163 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         // Ctrl+Alt+D (forcePinned: true) still queries live Trade2 listings on demand
         await vm.LoadItemAsync(parsedHh, forcePinned: true);
         Assert.Equal(1, tradeCalls);
+    }
+
+    [Fact]
+    public async Task WeaponDps_MatchesGggTrade2GroundTruth_HandlesThousandsSeparators_Q20_CultistChaos_AndPurePdpsChip()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        // 1. High-end 1,000+ max-hit weapon with comma thousands separator ("414-1,043") and +29% Exceptional quality
+        //    (Previously "414-1,043" broke on comma and gave 429.5 DPS instead of 1508.0 DPS!)
+        const string dragonCrossbow =
+            """
+            Item Class: Crossbows
+            Rarity: Rare
+            Dragon Core
+            Siege Crossbow
+            --------
+            Quality: +29% (augmented)
+            Physical Damage: 414-1,043 (augmented)
+            Critical Hit Chance: 5.00%
+            Attacks per Second: 2.07 (augmented)
+            Reload Time: 0.60 (augmented)
+            --------
+            Sockets: S S
+            --------
+            Item Level: 82
+            --------
+            36% increased Physical Damage (rune)
+            --------
+            173% increased Physical Damage
+            Adds 54 to 94 Physical Damage
+            25% increased Attack Speed
+            +7 to Level of all Projectile Skills
+            """;
+
+        var cb = Poe2ClipboardParser.Parse(dragonCrossbow, meta);
+        Assert.False(cb.Metrics.IsQualityNormalizedTo20);
+        Assert.Equal(1508.0, cb.Metrics.PhysicalDps, 1);
+        Assert.Equal(1508.0, cb.Metrics.TotalDps, 1);
+
+        // Russian space thousands separator ("414-1 043") + comma decimal APS ("2,07") + 1,120 ES armour
+        const string ruCrossbow =
+            """
+            Класс предмета: Арбалеты
+            Редкость: Редкий
+            Ядро Дракона
+            Осадный арбалет
+            --------
+            Качество: +29% (улучшено)
+            Физический урон: 414-1 043 (улучшено)
+            Атак в секунду: 2,07 (улучшено)
+            --------
+            Уровень предмета: 82
+            """;
+        var ruCb = Poe2ClipboardParser.Parse(ruCrossbow, meta);
+        Assert.Equal(1508.0, ruCb.Metrics.TotalDps, 1);
+
+        // 2. GGG Trade2 & Exiled Exchange 2 @20% Quality normalization on uncorrupted <20% Q drops:
+        //    - Tawhoan Greatclub: Q=+3%, Phys 299-407 (avg 353), APS 1.10
+        //      EE2 exact: 353 * (1.20 / 1.03) * 1.10 = 452.39 (within 0.26 DPS of GGG server's pre-rounded 452.65)
+        const string greatclubQ3 =
+            """
+            Item Class: Two Hand Maces
+            Rarity: Rare
+            Dread Batter
+            Tawhoan Greatclub
+            --------
+            Quality: +3% (augmented)
+            Physical Damage: 299-407 (augmented)
+            Critical Hit Chance: 5.00%
+            Attacks per Second: 1.10
+            --------
+            Item Level: 80
+            """;
+        var gc = Poe2ClipboardParser.Parse(greatclubQ3, meta);
+        Assert.True(gc.Metrics.IsQualityNormalizedTo20);
+        Assert.Equal(452.39, gc.Metrics.PhysicalDps, 2);
+        Assert.Equal(452.39, gc.Metrics.TotalDps, 2);
+        Assert.True(Math.Abs(gc.Metrics.PhysicalDps - 452.65) < 0.35);
+        Assert.Equal(388.3, gc.Metrics.RawPhysicalDps, 1);
+
+        //    - Corrupted / Twice Corrupted same weapon MUST NOT normalize to @20% Q!
+        var gcCorrupted = Poe2ClipboardParser.Parse(greatclubQ3 + "\n--------\nTwice Corrupted", meta);
+        Assert.True(gcCorrupted.Corrupted);
+        Assert.False(gcCorrupted.Metrics.IsQualityNormalizedTo20);
+        Assert.Equal(388.3, gcCorrupted.Metrics.PhysicalDps, 1);
+
+        //    - Giant Maul: Q=+2%, Phys 265-405 (avg 335), Fire 3-7 (avg 5), APS 1.20
+        //      EE2 exact: pdps = 335 * (1.20 / 1.02) * 1.20 = 472.94 (GGG server 472.8), edps = 6.0, dps = 478.94 (GGG server 478.8)
+        const string giantMaulQ2 =
+            """
+            Item Class: Two Hand Maces
+            Rarity: Rare
+            Dire Blunt
+            Giant Maul
+            --------
+            Quality: +2% (augmented)
+            Physical Damage: 265-405 (augmented)
+            Fire Damage: 3-7 (augmented)
+            Attacks per Second: 1.20 (augmented)
+            --------
+            Item Level: 81
+            """;
+        var gm = Poe2ClipboardParser.Parse(giantMaulQ2, meta);
+        Assert.Equal(472.94, gm.Metrics.PhysicalDps, 2);
+        Assert.Equal(6.0, gm.Metrics.ElementalDps, 2);
+        Assert.Equal(478.94, gm.Metrics.TotalDps, 2);
+        Assert.True(Math.Abs(gm.Metrics.PhysicalDps - 472.8) < 0.25);
+
+        // 3. Cultist Bow with Chaos Damage -> GGG extended: pdps=142.2, edps=110.4, dps=268.2
+        const string cultistBow =
+            """
+            Item Class: Bows
+            Rarity: Rare
+            Viper Arc
+            Cultist Bow
+            --------
+            Quality: +20% (augmented)
+            Physical Damage: 87-150 (augmented)
+            Lightning Damage: 7-177 (augmented)
+            Chaos Damage: 7-19
+            Attacks per Second: 1.20 (augmented)
+            --------
+            Item Level: 80
+            """;
+        var cult = Poe2ClipboardParser.Parse(cultistBow, meta);
+        Assert.Equal(142.2, cult.Metrics.PhysicalDps, 2);
+        Assert.Equal(110.4, cult.Metrics.ElementalDps, 2);
+        Assert.Equal(15.6, cult.Metrics.ChaosDps, 2);
+        Assert.Equal(268.2, cult.Metrics.TotalDps, 2);
+
+        // 4. OverlayViewModel auto-enables PdpsChip (and disables Total DpsChip) on pure/mostly Physical weapons
+        //    so cheap tri-ele weapons don't pollute pure-physical price checks, AND leaves local Attack Speed unchecked!
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"w1","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = true, DefaultMinRollRatio = 0.90 }, meta, ninja, client, _ => { }, () => { });
+
+        await vm.LoadItemAsync(cb, forcePinned: true);
+        Assert.True(vm.PdpsChip.IsActive);
+        Assert.False(vm.DpsChip.IsActive);
+        Assert.Contains("\"pdps\":", lastReqBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"dps\":", lastReqBody, StringComparison.Ordinal);
+        Assert.All(cb.Mods.Where(m => m.Skeleton.Contains("attack speed")), m => Assert.False(m.IsChecked));
+
+        // 5. Clicking RollExactCommand (100%) updates PdpsChip / DpsChip min filter values too (not just explicit mods!)
+        vm.RollExactCommand.Execute(null);
+        Assert.Equal(1508.0, vm.PdpsChip.MinDouble);
+        vm.CancelPendingWork();
     }
 }

@@ -1500,20 +1500,30 @@ public sealed class OverlayViewModel : ObservableBase
 
         var rollRatio = Math.Clamp(_config.DefaultMinRollRatio, 0.50, 1.00);
 
+        // Exiled Exchange 2 weapon DPS filter parity:
+        // - Predominantly physical weapons (pDPS / DPS >= 0.67 with < 15% eDPS) filter by pDPS so cheap tri-ele weapons don't undercut physical bases!
+        // - Predominantly elemental weapons (eDPS / DPS >= 0.67 with > 25 eDPS) filter by both Total DPS and eDPS so cheap physical weapons don't undercut ele bases!
+        // - Hybrid / Chaos weapons filter by Total DPS (and show pDPS / eDPS chips right alongside for 1-click toggling).
+        var isRareOrMagicWeapon = item.Metrics.HasWeaponDps && item.Rarity is Poe2ItemRarity.Rare or Poe2ItemRarity.Magic;
+        var physShare = item.Metrics.HasWeaponDps ? (item.Metrics.PhysicalDps / item.Metrics.TotalDps) : 0.0;
+        var eleShare = item.Metrics.HasWeaponDps ? (item.Metrics.ElementalDps / item.Metrics.TotalDps) : 0.0;
+        var preferPdpsOverTotal = isRareOrMagicWeapon && physShare >= 0.67 && eleShare < 0.15 && item.Metrics.PhysicalDps > 25;
+        var autoEnableEdps = isRareOrMagicWeapon && eleShare >= 0.67 && item.Metrics.ElementalDps > 25;
+
         DpsChip.ConfigureSilent(
             item.Metrics.HasWeaponDps,
-            item.Metrics.HasWeaponDps && item.Rarity is Poe2ItemRarity.Rare or Poe2ItemRarity.Magic,
+            isRareOrMagicWeapon && !preferPdpsOverTotal,
             item.Metrics.HasWeaponDps ? ScaleByRollRatio(item.Metrics.TotalDps, rollRatio) : null);
 
         PdpsChip.ConfigureSilent(
-            item.Metrics.PhysicalDps > 40,
-            false,
-            item.Metrics.PhysicalDps > 40 ? ScaleByRollRatio(item.Metrics.PhysicalDps, rollRatio) : null);
+            item.Metrics.PhysicalDps > 25,
+            preferPdpsOverTotal,
+            item.Metrics.PhysicalDps > 25 ? ScaleByRollRatio(item.Metrics.PhysicalDps, rollRatio) : null);
 
         EdpsChip.ConfigureSilent(
-            item.Metrics.ElementalDps > 40,
-            false,
-            item.Metrics.ElementalDps > 40 ? ScaleByRollRatio(item.Metrics.ElementalDps, rollRatio) : null);
+            item.Metrics.ElementalDps > 25,
+            autoEnableEdps,
+            item.Metrics.ElementalDps > 25 ? ScaleByRollRatio(item.Metrics.ElementalDps, rollRatio) : null);
 
         ArmourChip.ConfigureSilent(
             item.Metrics.Armour > 40,
@@ -2282,6 +2292,25 @@ public sealed class OverlayViewModel : ObservableBase
     {
         UpdateRollSegmentFlags(ratio);
         _suppressAutoSearch = true;
+
+        if (_currentItem is { IsValid: true } item)
+        {
+            if (DpsChip.IsVisible && item.Metrics.HasWeaponDps)
+                DpsChip.ConfigureSilent(true, DpsChip.IsActive, ScaleByRollRatio(item.Metrics.TotalDps, ratio));
+            if (PdpsChip.IsVisible && item.Metrics.PhysicalDps > 25)
+                PdpsChip.ConfigureSilent(true, PdpsChip.IsActive, ScaleByRollRatio(item.Metrics.PhysicalDps, ratio));
+            if (EdpsChip.IsVisible && item.Metrics.ElementalDps > 25)
+                EdpsChip.ConfigureSilent(true, EdpsChip.IsActive, ScaleByRollRatio(item.Metrics.ElementalDps, ratio));
+            if (ArmourChip.IsVisible && item.Metrics.Armour > 40)
+                ArmourChip.ConfigureSilent(true, ArmourChip.IsActive, (int)ScaleByRollRatio(item.Metrics.Armour, ratio));
+            if (EvasionChip.IsVisible && item.Metrics.Evasion > 40)
+                EvasionChip.ConfigureSilent(true, EvasionChip.IsActive, (int)ScaleByRollRatio(item.Metrics.Evasion, ratio));
+            if (EsChip.IsVisible && item.Metrics.EnergyShield > 20)
+                EsChip.ConfigureSilent(true, EsChip.IsActive, (int)ScaleByRollRatio(item.Metrics.EnergyShield, ratio));
+            if (SpiritChip.IsVisible && item.Metrics.Spirit > 0)
+                SpiritChip.ConfigureSilent(true, SpiritChip.IsActive, (int)ScaleByRollRatio(item.Metrics.Spirit, ratio));
+        }
+
         foreach (var vm in Mods)
         {
             if (vm.Model.Values.Count == 0 || vm.IsUnscalable)
@@ -2314,19 +2343,24 @@ public sealed class OverlayViewModel : ObservableBase
     private void UpdateMetricsAndMapCheck(ParsedPoe2Item item)
     {
         var parts = new List<string>();
+        var q20Suffix = item.Metrics.IsQualityNormalizedTo20 ? " (@20% Q)" : string.Empty;
         if (item.Metrics.HasWeaponDps)
         {
-            parts.Add($"DPS {item.Metrics.TotalDps:0.#}");
+            var rawHint = item.Metrics.IsQualityNormalizedTo20 && Math.Abs(item.Metrics.TotalDps - item.Metrics.RawTotalDps) >= 0.5
+                ? $" (@20% Q · тек. {item.Metrics.RawTotalDps:0.#})"
+                : q20Suffix;
+            parts.Add($"DPS {item.Metrics.TotalDps:0.#}{rawHint}");
             if (item.Metrics.PhysicalDps > 0) parts.Add($"pDPS {item.Metrics.PhysicalDps:0.#}");
             if (item.Metrics.ElementalDps > 0) parts.Add($"eDPS {item.Metrics.ElementalDps:0.#}");
+            if (item.Metrics.ChaosDps > 0) parts.Add($"cDPS {item.Metrics.ChaosDps:0.#}");
             if (item.Metrics.AttacksPerSecond > 0) parts.Add($"APS {item.Metrics.AttacksPerSecond:0.00}");
             if (item.Metrics.CritChance > 0) parts.Add($"Crit {item.Metrics.CritChance:0.##}%");
         }
         else if (item.Metrics.HasDefences)
         {
-            if (item.Metrics.EnergyShield > 0) parts.Add($"ES {item.Metrics.EnergyShield}");
-            if (item.Metrics.Evasion > 0) parts.Add($"EV {item.Metrics.Evasion}");
-            if (item.Metrics.Armour > 0) parts.Add($"AR {item.Metrics.Armour}");
+            if (item.Metrics.EnergyShield > 0) parts.Add($"ES {item.Metrics.EnergyShield}{q20Suffix}");
+            if (item.Metrics.Evasion > 0) parts.Add($"EV {item.Metrics.Evasion}{(item.Metrics.EnergyShield == 0 ? q20Suffix : string.Empty)}");
+            if (item.Metrics.Armour > 0) parts.Add($"AR {item.Metrics.Armour}{(item.Metrics.EnergyShield == 0 && item.Metrics.Evasion == 0 ? q20Suffix : string.Empty)}");
             if (item.Metrics.BlockChance > 0) parts.Add($"Block {item.Metrics.BlockChance}%");
         }
         if (item.Metrics.Spirit > 0) parts.Add($"Spirit {item.Metrics.Spirit}");

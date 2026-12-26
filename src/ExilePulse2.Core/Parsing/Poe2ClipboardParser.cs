@@ -10,11 +10,16 @@ public static partial class Poe2ClipboardParser
     [GeneratedRegex(@"^(\d+)-(\d+)$", RegexOptions.Compiled)]
     private static partial Regex MinMaxDashRegex();
 
-    [GeneratedRegex(@"(\d+)-(\d+)", RegexOptions.Compiled)]
+    // Supports thousands separators (',' / ''' / ' ' / '\u00A0' / '\u202F') inside integer min-max bounds without merging ", " list separators:
+    // e.g. "414-1,043", "1,050-1,480", "414-1 043", "100-158 (augmented), 2-4, 5-1,122"
+    [GeneratedRegex(@"(\d{1,3}(?:[, '\u00A0\u202F]\d{3})*|\d+)\s*[-–—]\s*(\d{1,3}(?:[, '\u00A0\u202F]\d{3})*|\d+)", RegexOptions.Compiled)]
     private static partial Regex AnyDamageRangeRegex();
 
     [GeneratedRegex(@"^(\d+(?:\.\d+)?)", RegexOptions.Compiled)]
     private static partial Regex LeadingNumberRegex();
+
+    [GeneratedRegex(@"^[\d, '\u00A0\u202F]+", RegexOptions.Compiled)]
+    private static partial Regex LeadingFormattedIntRegex();
 
     [GeneratedRegex(@"^(\d+)(?:/(\d+))?", RegexOptions.Compiled)]
     private static partial Regex StackSizeRegex();
@@ -70,6 +75,14 @@ public static partial class Poe2ClipboardParser
         ResolveEnglishNamesAndMagicBase(item, metadata);
 
         item.TradeCategory = ItemCategoryMapper.MapClassToCategory(item.ItemClassRaw, item.EffectiveSearchBaseType, item.Rarity);
+
+        // Pre-scan standalone item state flags (Corrupted, Mirrored, Sanctified, Unmodifiable, Unidentified, Fractured)
+        // BEFORE ParsePropertiesSection runs so @20% Quality normalization knows whether the item is modifiable!
+        for (var i = 1; i < sections.Count; i++)
+        {
+            foreach (var line in sections[i])
+                _ = IsFlagLine(line, item);
+        }
 
         // Remaining sections: properties, sockets, ilvl, flags, notes, and mod blocks
         var modSections = new List<(string[] Lines, bool IsImplicitCandidate)>();
@@ -558,7 +571,9 @@ public static partial class Poe2ClipboardParser
 
     private static void ParsePropertiesSection(string[] lines, ParsedPoe2Item item)
     {
-        double physAvg = 0, elemAvg = 0, chaosAvg = 0;
+        double physMinSum = 0, physMaxSum = 0;
+        double elemAvg = 0, chaosAvg = 0;
+        var hasRunicWardOnly = false;
 
         foreach (var raw in lines)
         {
@@ -590,14 +605,16 @@ public static partial class Poe2ClipboardParser
             }
             else if (TryAfterColon(cleanLine, out val, "Physical Damage:", "Физический урон:"))
             {
-                physAvg = SumRangeAverages(val);
+                var (lo, hi) = SumDamageRangeBounds(val);
+                physMinSum += lo;
+                physMaxSum += hi;
             }
             else if (TryAfterColon(cleanLine, out val, "Elemental Damage:", "Урон от стихий:") ||
                      TryAfterColon(cleanLine, out val, "Fire Damage:", "Cold Damage:", "Lightning Damage:", "Урон от огня:", "Урон от холода:", "Урон от молнии:"))
             {
                 elemAvg += SumRangeAverages(val);
             }
-            else if (TryAfterColon(cleanLine, out val, "Chaos Damage:", "Урон хаосом:"))
+                    else if (TryAfterColon(cleanLine, out val, "Chaos Damage:", "Урон хаосом:", "Урон от хаоса:"))
             {
                 chaosAvg += SumRangeAverages(val);
             }
@@ -615,15 +632,27 @@ public static partial class Poe2ClipboardParser
             }
             else if (TryAfterColon(cleanLine, out val, "Armour:", "Броня:"))
             {
-                item.Metrics.Armour = ParseIntLeading(val);
+                item.Metrics.RawArmour = ParseIntLeading(val);
+                item.Metrics.Armour = item.Metrics.RawArmour;
             }
             else if (TryAfterColon(cleanLine, out val, "Evasion Rating:", "Уклонение:"))
             {
-                item.Metrics.Evasion = ParseIntLeading(val);
+                item.Metrics.RawEvasion = ParseIntLeading(val);
+                item.Metrics.Evasion = item.Metrics.RawEvasion;
             }
-            else if (TryAfterColon(cleanLine, out val, "Energy Shield:", "Энергетический щит:", "Runic Ward:", "Рунический барьер:"))
+            else if (TryAfterColon(cleanLine, out val, "Energy Shield:", "Энергетический щит:"))
             {
-                item.Metrics.EnergyShield = Math.Max(item.Metrics.EnergyShield, ParseIntLeading(val));
+                var es = ParseIntLeading(val);
+                item.Metrics.RawEnergyShield = Math.Max(item.Metrics.RawEnergyShield, es);
+                item.Metrics.EnergyShield = item.Metrics.RawEnergyShield;
+            }
+            else if (TryAfterColon(cleanLine, out val, "Runic Ward:", "Рунический барьер:"))
+            {
+                var rw = ParseIntLeading(val);
+                if (item.Metrics.RawEnergyShield == 0)
+                    hasRunicWardOnly = true;
+                item.Metrics.RawEnergyShield = Math.Max(item.Metrics.RawEnergyShield, rw);
+                item.Metrics.EnergyShield = item.Metrics.RawEnergyShield;
             }
             else if (TryAfterColon(cleanLine, out val, "Block chance:", "Chance to Block:", "Шанс блока:"))
             {
@@ -639,27 +668,94 @@ public static partial class Poe2ClipboardParser
             }
         }
 
-        if (item.Metrics.AttacksPerSecond > 0.01 && (physAvg > 0 || elemAvg > 0 || chaosAvg > 0))
+        // PoE 2 Quality is a multiplicative MORE multiplier: (1 + Q / 100).
+        // Both GGG pathofexile.com/trade2 (extended.pdps / dps / ar / ev / es) and Exiled Exchange 2 normalize
+        // modifiable (!Corrupted && !Mirrored && !Sanctified && !Unmodifiable) equipment with Q < 20% to @20% Quality!
+        var isModifiable = !item.Corrupted && !item.Mirrored && !item.Sanctified && !item.Unmodifiable;
+        var currentQual = Math.Max(0, item.Quality);
+        var normalizeToQ20 = isModifiable && currentQual < 20;
+        var q20Factor = normalizeToQ20 ? (1.20 / (1.0 + currentQual / 100.0)) : 1.0;
+
+        if (normalizeToQ20)
         {
-            item.Metrics.PhysicalDps = Math.Round(physAvg * item.Metrics.AttacksPerSecond, 1);
-            item.Metrics.ElementalDps = Math.Round(elemAvg * item.Metrics.AttacksPerSecond, 1);
-            item.Metrics.ChaosDps = Math.Round(chaosAvg * item.Metrics.AttacksPerSecond, 1);
-            item.Metrics.TotalDps = Math.Round((physAvg + elemAvg + chaosAvg) * item.Metrics.AttacksPerSecond, 1);
+            if (item.Metrics.RawArmour > 0)
+            {
+                item.Metrics.Armour = (int)Math.Floor(item.Metrics.RawArmour * q20Factor + 1e-9);
+                item.Metrics.IsQualityNormalizedTo20 = true;
+            }
+            if (item.Metrics.RawEvasion > 0)
+            {
+                item.Metrics.Evasion = (int)Math.Floor(item.Metrics.RawEvasion * q20Factor + 1e-9);
+                item.Metrics.IsQualityNormalizedTo20 = true;
+            }
+            if (item.Metrics.RawEnergyShield > 0 && !hasRunicWardOnly)
+            {
+                item.Metrics.EnergyShield = (int)Math.Floor(item.Metrics.RawEnergyShield * q20Factor + 1e-9);
+                item.Metrics.IsQualityNormalizedTo20 = true;
+            }
         }
+
+        var physAvgRaw = (physMinSum + physMaxSum) * 0.5;
+        if (item.Metrics.AttacksPerSecond > 0.01 && (physAvgRaw > 0 || elemAvg > 0 || chaosAvg > 0))
+        {
+            var aps = item.Metrics.AttacksPerSecond;
+            var rawPdps = Math.Round(physAvgRaw * aps, 2);
+            var edps = Math.Round(elemAvg * aps, 2);
+            var cdps = Math.Round(chaosAvg * aps, 2);
+
+            double effectivePhysAvg = physAvgRaw;
+            if (normalizeToQ20 && physAvgRaw > 0)
+            {
+                effectivePhysAvg = physAvgRaw * q20Factor;
+                item.Metrics.IsQualityNormalizedTo20 = true;
+            }
+
+            var q20Pdps = Math.Round(effectivePhysAvg * aps, 2);
+            item.Metrics.RawPhysicalDps = Math.Round(rawPdps, 2);
+            item.Metrics.RawTotalDps = Math.Round(rawPdps + edps + cdps, 2);
+            item.Metrics.PhysicalDps = q20Pdps;
+            item.Metrics.ElementalDps = edps;
+            item.Metrics.ChaosDps = cdps;
+            item.Metrics.TotalDps = Math.Round(q20Pdps + edps + cdps, 2);
+        }
+    }
+
+    private static (double MinSum, double MaxSum) SumDamageRangeBounds(string val)
+    {
+        double minSum = 0, maxSum = 0;
+        foreach (var part in val.Split(", ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (Match m in AnyDamageRangeRegex().Matches(part))
+            {
+                var loDigits = StripNonDigits(m.Groups[1].Value);
+                var hiDigits = StripNonDigits(m.Groups[2].Value);
+                if (double.TryParse(loDigits, NumberStyles.None, CultureInfo.InvariantCulture, out var lo) &&
+                    double.TryParse(hiDigits, NumberStyles.None, CultureInfo.InvariantCulture, out var hi))
+                {
+                    minSum += lo;
+                    maxSum += hi;
+                }
+            }
+        }
+        return (minSum, maxSum);
     }
 
     private static double SumRangeAverages(string val)
     {
-        double sum = 0;
-        foreach (Match m in AnyDamageRangeRegex().Matches(val))
+        var (lo, hi) = SumDamageRangeBounds(val);
+        return (lo + hi) * 0.5;
+    }
+
+    private static string StripNonDigits(string s)
+    {
+        Span<char> buf = stackalloc char[s.Length];
+        var n = 0;
+        foreach (var ch in s)
         {
-            if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var lo) &&
-                double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var hi))
-            {
-                sum += (lo + hi) * 0.5;
-            }
+            if (char.IsAsciiDigit(ch))
+                buf[n++] = ch;
         }
-        return sum;
+        return new string(buf[..n]);
     }
 
     private static bool TryAfterColon(string line, out string value, params string[] prefixes)
@@ -676,11 +772,24 @@ public static partial class Poe2ClipboardParser
         return false;
     }
 
-    private static int ParseIntLeading(string val) => (int)Math.Round(ParseDoubleLeading(val));
+    private static int ParseIntLeading(string val)
+    {
+        var clean = val.Trim().TrimStart('+');
+        var m = LeadingFormattedIntRegex().Match(clean);
+        if (!m.Success)
+            return 0;
+
+        var digits = StripNonDigits(m.Value);
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : 0;
+    }
 
     private static double ParseDoubleLeading(string val)
     {
-        var clean = val.Trim().TrimStart('+').Replace(",", ".");
+        var clean = val.Trim().TrimStart('+')
+            .Replace(" ", string.Empty)
+            .Replace("\u00A0", string.Empty)
+            .Replace("\u202F", string.Empty)
+            .Replace(",", ".");
         var m = LeadingNumberRegex().Match(clean);
         return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
             ? d
@@ -719,7 +828,7 @@ public static partial class Poe2ClipboardParser
     {
         switch (line.Trim().ToLowerInvariant())
         {
-            case "corrupted" or "осквернено" or "double corrupted" or "дважды осквернено":
+            case "corrupted" or "осквернено" or "twice corrupted" or "double corrupted" or "дважды осквернено":
                 item.Corrupted = true;
                 return true;
             case "mirrored" or "отражено":
@@ -1085,11 +1194,20 @@ public static partial class Poe2ClipboardParser
 
         mod.IsSmartPriority = isCoreRoll;
 
-        // If weapon has strong DPS, don't check individual local flat/phys% mods by default — use weapon pDPS/eDPS filter instead!
+        // If weapon has DPS, don't check individual local flat/phys%/attack-speed/crit-chance mods by default —
+        // they are already factored into weapon DPS / pDPS / eDPS & header properties (Exiled Exchange 2 WEAPON_STATS parity),
+        // while keeping global mods like Critical Damage Bonus, +Level of Skills, Elemental Damage with Attacks, etc. checked!
+        var isLocalCritChance = sk.Contains("critical hit chance") || sk.Contains("critical strike chance") ||
+                                sk.Contains("шансу критического") || sk.Contains("шанса критического") ||
+                                sk.Contains("шансу крит.") || sk.Contains("шанса крит.");
+        var isLocalAddedDmg = (sk.Contains("adds # to #") || sk.Contains("добавляет от # до #")) &&
+                              !sk.Contains("to spells") && !sk.Contains("к чарам");
         var isLocalWeaponRoll = item.Metrics.HasWeaponDps &&
-                                mod.Domain == ModDomain.Explicit &&
+                                mod.Domain is ModDomain.Explicit or ModDomain.Fractured or ModDomain.Desecrated or ModDomain.Crafted or ModDomain.Implicit or ModDomain.Enchant &&
                                 (sk.Contains("physical damage") || sk.Contains("физического урона") ||
-                                 sk.Contains("adds # to #") || sk.Contains("добавляет от # до #"));
+                                 isLocalAddedDmg ||
+                                 sk.Contains("attack speed") || sk.Contains("скорости атаки") ||
+                                 isLocalCritChance);
 
         if (!isLocalWeaponRoll && mod.Domain != ModDomain.Rune)
             mod.IsChecked = isCoreRoll;
