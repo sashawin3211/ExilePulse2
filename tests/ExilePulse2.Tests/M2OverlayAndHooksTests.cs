@@ -1220,4 +1220,129 @@ public sealed class M2OverlayAndHooksTests : IDisposable
 
         return bmp;
     }
+
+    [Fact]
+    public async Task UniqueDatabasePricing_ParsesAggregatedOverview_PricesUniquesInZeroTradeCalls_AndEliminatesTradeFromRitual()
+    {
+        // 1. Verify RitualScannerService has ZERO dependency on Poe2TradeApiClient (100% local DB)
+        var ritualFields = typeof(ExilePulse2.App.Services.RitualScannerService)
+            .GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        Assert.DoesNotContain(ritualFields, f => f.FieldType == typeof(Poe2TradeApiClient));
+
+        // 2. Verify ParseAggregatedOverviewJson parses Uniques (with BaseType variants), Ultimatum->SoulCores, Ritual Omens, and PrecursorTablets
+        const string sampleOverviewJson =
+            """
+            {
+              "core": { "rates": { "exalted": 340.0, "chaos": 24.0 }, "primary": "divine", "secondary": "chaos" },
+              "itemOverviews": [
+                {
+                  "type": "Currency",
+                  "lines": [
+                    { "name": "Exalted Orb", "id": "exalted", "detailsId": "exalted-orb", "primaryValue": 0.00294, "volumePrimaryValue": 12000 }
+                  ]
+                },
+                {
+                  "type": "Ritual",
+                  "lines": [
+                    { "name": "Omen of Light", "id": "omen-of-light", "detailsId": "omen-of-light", "primaryValue": 14.0, "volumePrimaryValue": 400 }
+                  ]
+                },
+                {
+                  "type": "Ultimatum",
+                  "lines": [
+                    { "name": "Soul Core of Azcapa", "id": "soul-core-of-azcapa", "detailsId": "soul-core-of-azcapa", "primaryValue": 0.5, "volumePrimaryValue": 90 }
+                  ]
+                },
+                {
+                  "type": "UniqueAccessories",
+                  "lines": [
+                    { "name": "Headhunter", "variant": "Heavy Belt", "detailsId": "headhunter-heavy-belt", "primaryValue": 279.0, "sparkline": { "totalChange": -5.0, "data": [0, -5] } }
+                  ]
+                },
+                {
+                  "type": "UniqueWeapons",
+                  "lines": [
+                    { "name": "Twisted Empyrean", "variant": "Aberrant Sledge", "detailsId": "twisted-empyrean-aberrant-sledge", "primaryValue": 5.0 },
+                    { "name": "Twisted Empyrean", "variant": "Runemastered Aberrant Sledge", "detailsId": "twisted-empyrean-runemastered", "primaryValue": 3.0 }
+                  ]
+                },
+                {
+                  "type": "UniqueArmours",
+                  "lines": [
+                    { "name": "Deidbell", "variant": "Elite Greathelm", "detailsId": "deidbell-elite-greathelm", "primaryValue": 0.0 }
+                  ]
+                },
+                {
+                  "type": "PrecursorTablets",
+                  "lines": [
+                    { "name": "Overseer Tablet", "variant": "Normal", "detailsId": "overseer-tablet-normal", "primaryValue": 0.25 }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var dir = NewTempDir();
+        var (meta, _) = CreateSeededServices(dir);
+        var parsedSnap = PoeNinjaExchangeService.ParseAggregatedOverviewJson(sampleOverviewJson, "Conquerors of Wraeclast");
+        Assert.NotNull(parsedSnap);
+        Assert.Equal(340.0, parsedSnap!.ExaltedPerDivine);
+        Assert.Contains(parsedSnap.AllQuotes, q => q.Category == "SoulCores" && q.Name == "Soul Core of Azcapa");
+
+        File.WriteAllText(
+            Path.Combine(dir, "ninja_poe2_v2_Conquerors of Wraeclast.json"),
+            JsonSerializer.Serialize(parsedSnap));
+        var ninja = new PoeNinjaExchangeService(dir);
+        await ninja.RefreshAsync("Conquerors of Wraeclast");
+
+        // Exact base variant matching on UniqueWeapons
+        var regularSledge = new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, Name = "Twisted Empyrean", BaseType = "Aberrant Sledge" };
+        var runemasteredSledge = new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, Name = "Twisted Empyrean", BaseType = "Runemastered Aberrant Sledge" };
+        Assert.True(ninja.TryGetInstantQuote(regularSledge, out var regQuote) && Math.Abs(regQuote.DivineValue - 5.0) < 0.01);
+        Assert.True(ninja.TryGetInstantQuote(runemasteredSledge, out var rmQuote) && Math.Abs(rmQuote.DivineValue - 3.0) < 0.01);
+
+        // Cheap 0-div Unique still matches in DB (< 1 ex) without needing Trade2
+        var deidbell = new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, Name = "Deidbell", BaseType = "Elite Greathelm" };
+        Assert.True(ninja.TryGetInstantQuote(deidbell, out var deidQuote) && deidQuote.DivineValue == 0.0);
+
+        // Unidentified Unique fallback by BaseType
+        var unidHh = new ParsedPoe2Item { Rarity = Poe2ItemRarity.Unique, Identified = false, BaseType = "Heavy Belt" };
+        Assert.True(ninja.TryGetInstantQuote(unidHh, out var unidQuote) && Math.Abs(unidQuote.DivineValue - 279.0) < 0.01);
+
+        // 3. Quick Ctrl+D (forcePinned: false) on Headhunter uses 100% local DB -> ZERO GGG Trade2 API calls!
+        var tradeCalls = 0;
+        var handler = new MockTradeHttpHandler(_ =>
+        {
+            Interlocked.Increment(ref tradeCalls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"u1","total":1,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = true, LockedInitialSearch = true }, meta, ninja, client, _ => { }, () => { });
+
+        const string hhTxt =
+            """
+            Item Class: Belts
+            Rarity: Unique
+            Headhunter
+            Heavy Belt
+            --------
+            Item Level: 82
+            --------
+            +60 to maximum Life
+            """;
+        var parsedHh = Poe2ClipboardParser.Parse(hhTxt, meta);
+
+        await vm.LoadItemAsync(parsedHh, forcePinned: false);
+        Assert.True(vm.HasNinjaQuote);
+        Assert.Equal("279", vm.NinjaQuickAmount);
+        Assert.Equal(0, tradeCalls); // Zero Trade2 calls on quick Ctrl+D!
+
+        // Ctrl+Alt+D (forcePinned: true) still queries live Trade2 listings on demand
+        await vm.LoadItemAsync(parsedHh, forcePinned: true);
+        Assert.Equal(1, tradeCalls);
+    }
 }

@@ -97,6 +97,19 @@ public sealed class PoeNinjaExchangeService
         double chaosPerDiv = 20.0;
         var rateSync = new object();
 
+        // 0. Primary fast single-blob fetch (includes ALL 820+ PoE 2 Uniques + PrecursorTablets + all 15 Exchange categories in one 370KB JSON)
+        var aggregatedSnap = await TryFetchAggregatedOverviewAsync(league, ct);
+        if (aggregatedSnap != null && aggregatedSnap.AllQuotes.Count > 100)
+        {
+            lock (_lock) _snapshot = aggregatedSnap;
+            try
+            {
+                await File.WriteAllTextAsync(cacheFile, JsonSerializer.Serialize(aggregatedSnap), ct);
+            }
+            catch { }
+            return aggregatedSnap;
+        }
+
         var encodedLeague = Uri.EscapeDataString(league);
 
         // 1. Exchange Overview categories (Currency, Runes, SoulCores, Fragments, UncutGems, etc.)
@@ -325,23 +338,44 @@ public sealed class PoeNinjaExchangeService
             return true;
         }
 
-        // 1. Unique matching: "Name (BaseType)" first, then "Name"
-        if (item.Rarity == Poe2ItemRarity.Unique && !string.IsNullOrWhiteSpace(item.EffectiveSearchName))
+        // 1. Unique matching from local DB: "Name (BaseType)" first, then UniqueName, then Unidentified UniqueBase floor
+        if (item.Rarity == Poe2ItemRarity.Unique)
         {
-            if (!string.IsNullOrWhiteSpace(item.EffectiveSearchBaseType) &&
-                snap.QuotesByName.TryGetValue($"{item.EffectiveSearchName} ({item.EffectiveSearchBaseType})", out quote!))
+            foreach (var uName in new[] { item.EffectiveSearchName, item.Name })
             {
-                return true;
-            }
+                if (string.IsNullOrWhiteSpace(uName))
+                    continue;
 
-            foreach (var kv in snap.QuotesByName)
-            {
-                if (kv.Key.StartsWith(item.EffectiveSearchName + " (", StringComparison.OrdinalIgnoreCase))
+                var cleanName = uName.Trim();
+                if (!string.IsNullOrWhiteSpace(item.EffectiveSearchBaseType) &&
+                    snap.QuotesByName.TryGetValue($"{cleanName} ({item.EffectiveSearchBaseType.Trim()})", out quote!))
                 {
-                    quote = kv.Value;
+                    return true;
+                }
+
+                if (snap.QuotesByUniqueName.TryGetValue(cleanName, out quote!) ||
+                    snap.QuotesByName.TryGetValue(cleanName, out quote!))
+                {
                     return true;
                 }
             }
+
+            // Unidentified Unique fallback by base type
+            if (string.IsNullOrWhiteSpace(item.EffectiveSearchName) &&
+                !string.IsNullOrWhiteSpace(item.EffectiveSearchBaseType) &&
+                snap.QuotesByUniqueBase.TryGetValue(item.EffectiveSearchBaseType.Trim(), out quote!))
+            {
+                return true;
+            }
+        }
+
+        // 1b. Precursor Tablets by Rarity ("Delirium Tablet (Normal)", "Overseer Tablet (Rare)")
+        if (item.TradeCategory == "map.tablet" &&
+            item.Rarity != Poe2ItemRarity.Unique &&
+            !string.IsNullOrWhiteSpace(item.EffectiveSearchBaseType) &&
+            snap.QuotesByName.TryGetValue($"{item.EffectiveSearchBaseType.Trim()} ({item.Rarity})", out quote!))
+        {
+            return true;
         }
 
         // 2. Uncut Skill/Spirit/Support Gems and Thaumaturgic Flux include "(Level X)" in poe.ninja naming
@@ -440,16 +474,208 @@ public sealed class PoeNinjaExchangeService
         return (ch7d, spark);
     }
 
+    private async Task<NinjaExchangeSnapshot?> TryFetchAggregatedOverviewAsync(string league, CancellationToken ct)
+    {
+        var proxyLeague = league.Equals("Standard", StringComparison.OrdinalIgnoreCase)
+            ? "standard"
+            : league.Equals("Hardcore", StringComparison.OrdinalIgnoreCase)
+                ? "hardcore"
+                : Uri.EscapeDataString(league);
+
+        var url = $"https://api.exiledexchange2.dev/proxy/{proxyLeague}/overviewData.json";
+        try
+        {
+            using var resp = await _http.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            return ParseAggregatedOverviewJson(json, league);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static NinjaExchangeSnapshot? ParseAggregatedOverviewJson(string json, string league)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        double exPerDiv = 280.0;
+        double chaosPerDiv = 20.0;
+        var rateSync = new object();
+        ExtractCoreRates(root, ref exPerDiv, ref chaosPerDiv, rateSync);
+
+        if (!root.TryGetProperty("itemOverviews", out var overviews) || overviews.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var list = new List<NinjaItemQuote>(1600);
+        var hasDivine = false;
+
+        foreach (var ov in overviews.EnumerateArray())
+        {
+            var rawType = ov.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String
+                ? (tEl.GetString() ?? string.Empty)
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(rawType))
+                continue;
+
+            var category = rawType.Equals("Ultimatum", StringComparison.OrdinalIgnoreCase) ? "SoulCores" : rawType;
+            var isUniqueCat = category.StartsWith("Unique", StringComparison.OrdinalIgnoreCase);
+            var isTabletCat = category.Equals("PrecursorTablets", StringComparison.OrdinalIgnoreCase);
+
+            if (!ov.TryGetProperty("lines", out var linesArr) || linesArr.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var line in linesArr.EnumerateArray())
+            {
+                var name = line.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+                    ? nEl.GetString()
+                    : null;
+                if (string.IsNullOrWhiteSpace(name))
+                    continue;
+
+                var variant = line.TryGetProperty("variant", out var vEl) && vEl.ValueKind == JsonValueKind.String
+                    ? (vEl.GetString() ?? string.Empty)
+                    : string.Empty;
+                var id = line.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                    ? (idEl.GetString() ?? string.Empty)
+                    : string.Empty;
+                var detailsId = line.TryGetProperty("detailsId", out var dEl) && dEl.ValueKind == JsonValueKind.String
+                    ? (dEl.GetString() ?? string.Empty)
+                    : string.Empty;
+
+                var divVal = line.TryGetProperty("primaryValue", out var pv) && pv.ValueKind == JsonValueKind.Number && pv.TryGetDouble(out var pvd)
+                    ? pvd
+                    : 0.0;
+                var vol = line.TryGetProperty("volumePrimaryValue", out var vv) && vv.ValueKind == JsonValueKind.Number && vv.TryGetDouble(out var vvd)
+                    ? vvd
+                    : 0.0;
+                var (ch7d, spark) = ReadSparkline(line, "sparkline");
+
+                if (category.Equals("Currency", StringComparison.OrdinalIgnoreCase) &&
+                    (id.Equals("divine", StringComparison.OrdinalIgnoreCase) || name.Equals("Divine Orb", StringComparison.OrdinalIgnoreCase)))
+                {
+                    hasDivine = true;
+                }
+
+                string displayName;
+                string baseType = string.Empty;
+                string quoteId;
+
+                if (isUniqueCat)
+                {
+                    baseType = variant;
+                    displayName = !string.IsNullOrWhiteSpace(variant) ? $"{name} ({variant})" : name;
+                    quoteId = !string.IsNullOrWhiteSpace(detailsId) ? detailsId : $"uniq:{name}|{variant}";
+                }
+                else if (isTabletCat)
+                {
+                    baseType = name;
+                    displayName = !string.IsNullOrWhiteSpace(variant) ? $"{name} ({variant})" : name;
+                    quoteId = !string.IsNullOrWhiteSpace(detailsId) ? detailsId : $"tablet:{name}|{variant}";
+                }
+                else
+                {
+                    displayName = name;
+                    quoteId = !string.IsNullOrWhiteSpace(id) ? id : (!string.IsNullOrWhiteSpace(detailsId) ? detailsId : name);
+                }
+
+                list.Add(new NinjaItemQuote
+                {
+                    Id = quoteId,
+                    Name = displayName,
+                    BaseType = baseType,
+                    Category = category,
+                    DetailsId = detailsId,
+                    DivineValue = divVal,
+                    ExaltedValue = divVal * exPerDiv,
+                    ChaosValue = divVal * chaosPerDiv,
+                    VolumeDivine = vol,
+                    Change7dPct = ch7d,
+                    Sparkline = spark
+                });
+            }
+        }
+
+        if (!hasDivine)
+        {
+            list.Insert(0, new NinjaItemQuote
+            {
+                Id = "divine",
+                Name = "Divine Orb",
+                Category = "Currency",
+                DetailsId = "divine-orb",
+                ImageUrl = "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp",
+                DivineValue = 1.0,
+                ExaltedValue = exPerDiv,
+                ChaosValue = chaosPerDiv,
+                VolumeDivine = 99999,
+                Change7dPct = 0.0
+            });
+        }
+
+        var ordered = list
+            .OrderByDescending(q => q.DivineValue)
+            .ThenByDescending(q => q.VolumeDivine)
+            .ToList();
+
+        return RebuildLookupDictionaries(new NinjaExchangeSnapshot
+        {
+            League = league,
+            FetchedUtc = DateTime.UtcNow,
+            ExaltedPerDivine = exPerDiv,
+            ChaosPerDivine = chaosPerDiv,
+            AllQuotes = ordered
+        });
+    }
+
     internal static NinjaExchangeSnapshot RebuildLookupDictionaries(NinjaExchangeSnapshot src)
     {
         var byId = new Dictionary<string, NinjaItemQuote>(StringComparer.OrdinalIgnoreCase);
         var byName = new Dictionary<string, NinjaItemQuote>(StringComparer.OrdinalIgnoreCase);
+        var byUniqueName = new Dictionary<string, NinjaItemQuote>(StringComparer.OrdinalIgnoreCase);
+        var byUniqueBase = new Dictionary<string, NinjaItemQuote>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var q in src.AllQuotes)
         {
             if (!string.IsNullOrWhiteSpace(q.Id))
                 byId.TryAdd(q.Id, q);
             if (!string.IsNullOrWhiteSpace(q.Name))
                 byName.TryAdd(q.Name, q);
+
+            if (q.Category.StartsWith("Unique", StringComparison.OrdinalIgnoreCase))
+            {
+                var (rawUniqName, rawBase) = SplitUniqueDisplayName(q.Name, q.BaseType);
+                if (!string.IsNullOrWhiteSpace(rawUniqName))
+                {
+                    if (!byUniqueName.TryGetValue(rawUniqName, out var existing))
+                    {
+                        byUniqueName[rawUniqName] = q;
+                    }
+                    else
+                    {
+                        // Prefer standard non-Runemastered/non-Runeforged base as default floor when only UniqueName is queried
+                        var existIsSpecial = IsSpecialVariantBase(existing.BaseType);
+                        var curIsSpecial = IsSpecialVariantBase(rawBase);
+                        if (existIsSpecial && !curIsSpecial)
+                            byUniqueName[rawUniqName] = q;
+                        else if (existIsSpecial == curIsSpecial && q.DivineValue < existing.DivineValue)
+                            byUniqueName[rawUniqName] = q;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(rawBase))
+                {
+                    if (!byUniqueBase.TryGetValue(rawBase, out var existingBase) || q.DivineValue < existingBase.DivineValue)
+                        byUniqueBase[rawBase] = q;
+                }
+            }
         }
 
         return new NinjaExchangeSnapshot
@@ -460,9 +686,37 @@ public sealed class PoeNinjaExchangeService
             ChaosPerDivine = src.ChaosPerDivine,
             AllQuotes = src.AllQuotes,
             QuotesById = byId,
-            QuotesByName = byName
+            QuotesByName = byName,
+            QuotesByUniqueName = byUniqueName,
+            QuotesByUniqueBase = byUniqueBase
         };
     }
+
+    private static (string UniqueName, string BaseType) SplitUniqueDisplayName(string displayName, string explicitBase)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitBase))
+        {
+            var suffix = $" ({explicitBase})";
+            var uName = displayName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                ? displayName[..^suffix.Length].Trim()
+                : displayName.Trim();
+            return (uName, explicitBase.Trim());
+        }
+
+        var openIdx = displayName.LastIndexOf(" (", StringComparison.Ordinal);
+        if (openIdx > 0 && displayName.EndsWith(')'))
+        {
+            return (displayName[..openIdx].Trim(), displayName[(openIdx + 2)..^1].Trim());
+        }
+
+        return (displayName.Trim(), string.Empty);
+    }
+
+    private static bool IsSpecialVariantBase(string baseType) =>
+        !string.IsNullOrEmpty(baseType) &&
+        (baseType.Contains("Runemastered", StringComparison.OrdinalIgnoreCase) ||
+         baseType.Contains("Runeforged", StringComparison.OrdinalIgnoreCase) ||
+         baseType.Contains("Foil", StringComparison.OrdinalIgnoreCase));
 
     private static string RegexSafeFileName(string name) =>
         string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));

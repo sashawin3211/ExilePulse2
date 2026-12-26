@@ -45,6 +45,7 @@ public sealed class NinjaItemQuote
 {
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
+    public string BaseType { get; init; } = string.Empty;
     public string Category { get; init; } = string.Empty;
     public string DetailsId { get; init; } = string.Empty;
     public string ImageUrl { get; init; } = string.Empty;
@@ -64,6 +65,10 @@ public sealed class NinjaExchangeSnapshot
     public double ChaosPerDivine { get; init; } = 18.0;
     public Dictionary<string, NinjaItemQuote> QuotesById { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, NinjaItemQuote> QuotesByName { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, NinjaItemQuote> QuotesByUniqueName { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, NinjaItemQuote> QuotesByUniqueBase { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public List<NinjaItemQuote> AllQuotes { get; init; } = new();
 }
 

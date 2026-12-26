@@ -1672,11 +1672,25 @@ public sealed class OverlayViewModel : ObservableBase
 
         _suppressAutoSearch = false;
 
+        var hasCheckedVariantMods = item.Rarity == Poe2ItemRarity.Unique &&
+                                    item.Mods.Any(m => m.IsChecked && m.MatchedStat != null && m.MatchedStat.Id.Contains('|', StringComparison.Ordinal));
+        var isDbPricedSimpleUnique = item.Rarity == Poe2ItemRarity.Unique && HasNinjaQuote && !hasCheckedVariantMods;
+
         var shouldInitialSearch = forcePinned ? _config.LockedInitialSearch : _config.SmartInitialSearch;
-        if (shouldInitialSearch || IsExchangeMode || item.Rarity == Poe2ItemRarity.Unique)
+        if (isDbPricedSimpleUnique && !forcePinned)
+        {
+            // Quick Ctrl+D on a standard Unique uses the local Unique DB (0ms, 0 GGG Trade2 limits burned);
+            // Ctrl+Alt+D, clicking ↻, or toggling any roll checkbox queries live Trade2 listings on demand.
+            TimingStatusText = "0 мс · база уников (↻ для лотов Trade2)";
+        }
+        else if (shouldInitialSearch || IsExchangeMode || (item.Rarity == Poe2ItemRarity.Unique && !isDbPricedSimpleUnique))
+        {
             await ExecuteSearchAsync();
+        }
         else
+        {
             FloorPriceText = HasNinjaQuote ? FloorPriceText : "Нажми ↻ для поиска";
+        }
     }
 
     public void CancelPendingWork()

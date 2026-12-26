@@ -90,10 +90,8 @@ public partial class App : System.Windows.Application
         SetupGlobalHooks();
         _ritualScanner = new RitualScannerService(
             _config,
-            cacheDir,
             _metadata,
             _ninja,
-            _tradeClient,
             _hooks!,
             _ritualHudWindow);
         SetupNinjaAutoRefresh();
@@ -106,6 +104,11 @@ public partial class App : System.Windows.Application
             await Task.WhenAll(
                 _metadata.InitializeAsync(),
                 _ninja.RefreshAsync(_config.League));
+
+            // Auto-upgrade pre-v1.2.1 cache files that didn't include the 820+ Unique items database yet
+            if (!_ninja.Snapshot.AllQuotes.Any(q => q.Category.StartsWith("Unique", StringComparison.OrdinalIgnoreCase)))
+                await _ninja.RefreshAsync(_config.League, forceRefresh: true);
+
             _dashboardVm.SyncFromLoadedServices();
         }
         catch (Exception ex)
