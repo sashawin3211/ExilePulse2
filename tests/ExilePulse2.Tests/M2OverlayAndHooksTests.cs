@@ -1227,6 +1227,30 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         var manifestXml = File.ReadAllText(Path.Combine(GetPoe2PriceCheckerRoot(), "src", "ExilePulse2.App", "app.manifest"));
         Assert.Contains("PerMonitorV2", manifestXml, StringComparison.Ordinal);
 
+        // 2c. Regression: Column 0 completely packed with Deferred 1x1 items (ornate gold inner border 5..7px inside Col 0)
+        //     + wooden outer frame edge 1 cell to the right of Col 11 (x = 410 + 13 * 70.18 = 1322) MUST NOT shift GridLeftPx +1 col to 480!
+        using (var deferredCol0 = RenderSyntheticRitualOrStashFrame(2560, 1440, 410, 356, 70.18, rows: 10, withCandles: true))
+        {
+            using (var gd = System.Drawing.Graphics.FromImage(deferredCol0))
+            using (var goldDeferFrame = new System.Drawing.Pen(System.Drawing.Color.FromArgb(235, 185, 65), 3f))
+            using (var woodRightOuter = new System.Drawing.Pen(System.Drawing.Color.FromArgb(95, 72, 48), 2f))
+            {
+                for (var r = 0; r < 10; r++)
+                {
+                    var sy = (int)Math.Round(356 + r * 70.18);
+                    gd.DrawRectangle(goldDeferFrame, 410 + 5, sy + 5, 60, 60);
+                }
+                // Straight vertical wooden outer frame right at +13*cell (x=1322) that previously lured x0 from 410 -> 480!
+                gd.DrawLine(woodRightOuter, 1322, 300, 1322, 1120);
+            }
+
+            var detDef = ExilePulse2.App.Services.RitualGridDetector.Detect(deferredCol0);
+            Assert.True(detDef.IsPresent);
+            Assert.InRange(detDef.GridLeftPx, 407, 413);
+            Assert.True(detDef.Occupied[1, 0] && detDef.Occupied[5, 0], "Deferred items in Column 0 must be marked occupied!");
+            Assert.False(detDef.Occupied[5, 11], "Empty Column 11 must not absorb the outer wooden frame!");
+        }
+
         // 3. Verify PoE 2 item class footprints (1x1 Omen, 2x1 Belt, 1x2 Flask/Tablet, 2x2 Helmet, 2x3 Body Armour, 1x3..2x4 Sceptre)
         var omenFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Currency, ItemClassRaw = "Omen" });
         Assert.True(omenFp.IsFixed && omenFp.MinCols == 1 && omenFp.MinRows == 1);
