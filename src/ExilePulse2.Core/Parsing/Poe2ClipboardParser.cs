@@ -662,6 +662,10 @@ public static partial class Poe2ClipboardParser
             {
                 item.Metrics.Spirit = ParseIntLeading(val);
             }
+            else if (TryAfterColon(cleanLine, out val, "Sockets:", "Гнёзда:", "Гнезда:"))
+            {
+                item.Metrics.AugmentSockets = Math.Max(item.Metrics.AugmentSockets, CountSockets(cleanLine));
+            }
             else if (TryAfterColon(cleanLine, out val, "Charm Slots:", "Ячейки оберегов:", "Radius:", "Радиус:"))
             {
                 // Recognized non-mod property lines

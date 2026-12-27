@@ -229,4 +229,70 @@ public static class ItemCategoryMapper
                cat == "jewel" ||
                cat == "sanctum.relic";
     }
+
+    /// <summary>
+    /// Normal maximum Artificer's Orb / Augment sockets for an equipment piece in PoE 2 (before Vaal corruption or Exceptional over-socket drops).
+    /// Items with more sockets than this (e.g. 2-3 sockets on 1-socket slots, 3+ sockets on 2-socket slots) are over-socketed bases.
+    /// </summary>
+    public static int GetNormalMaxAugmentSockets(string? tradeCategory, string? englishUniqueName = null)
+    {
+        if (!string.IsNullOrWhiteSpace(englishUniqueName))
+        {
+            switch (englishUniqueName.Trim())
+            {
+                case "Atziri's Splendour":
+                    return 6;
+                case "Runeseeker's Call":
+                    return 5;
+                case "Greymake":
+                case "Morior Invictus":
+                case "The Bringer of Rain":
+                    return 4;
+                case "Serle's Grit":
+                    return 3;
+                case "Darkness Enthroned":
+                case "Mahuxotl's Machination":
+                    return 2;
+                case "Grasping Ring":
+                case "Corona Amulet":
+                case "Stalking Belt":
+                    return 1;
+            }
+        }
+
+        return tradeCategory?.ToLowerInvariant() switch
+        {
+            "armour.chest" or
+            "weapon.bow" or
+            "weapon.crossbow" or
+            "weapon.warstaff" or
+            "weapon.staff" or
+            "weapon.twomace" or
+            "weapon.twosword" or
+            "weapon.twoaxe" or
+            "weapon.talisman" or
+            "weapon.trap" => 2,
+
+            "armour.helmet" or
+            "armour.gloves" or
+            "armour.boots" or
+            "armour.shield" or
+            "armour.towershield" or
+            "armour.targe" or
+            "armour.crestshield" or
+            "armour.focus" or
+            "armour.buckler" or
+            "weapon.wand" or
+            "weapon.sceptre" or
+            "weapon.onemace" or
+            "weapon.onesword" or
+            "weapon.oneaxe" or
+            "weapon.spear" or
+            "weapon.flail" or
+            "weapon.dagger" or
+            "weapon.claw" => 1,
+
+            _ => 0
+        };
+    }
 }

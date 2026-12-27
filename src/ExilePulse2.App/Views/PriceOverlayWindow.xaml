@@ -466,6 +466,13 @@
                                 </StackPanel>
                             </Border>
 
+                            <Border Visibility="{Binding SocketsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding SocketsChip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" ToolTip="Гнёзда (Augmentable Sockets): клик — вкл/выкл" />
+                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" ToolTip="Мин. гнёзд (2 или 3; колёсико ±1, ПКМ — очистить)" />
+                                </StackPanel>
+                            </Border>
+
                             <Border Visibility="{Binding DpsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding DpsChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
@@ -529,6 +536,12 @@
                                 </StackPanel>
                             </Border>
 
+                            <ToggleButton Content="{Binding CorruptedStateLabel}"
+                                          IsChecked="{Binding IsCorruptedPillActive, Mode=OneWay}"
+                                          Command="{Binding CycleCorruptedCommand}"
+                                          Visibility="{Binding ShowCorruptedPill, Converter={StaticResource BoolToVis}}"
+                                          Style="{StaticResource AppleFilterCapsuleToggle}"
+                                          ToolTip="Клик — переключить Not Corrupted / Corrupted / Any" />
                             <ToggleButton Content="{Binding MirroredPillText}"
                                           IsChecked="{Binding IsMirroredPillActive, Mode=OneWay}"
                                           Command="{Binding ToggleMirroredCommand}"

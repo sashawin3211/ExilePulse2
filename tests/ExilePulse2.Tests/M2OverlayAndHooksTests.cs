@@ -1504,4 +1504,129 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.Equal(1508.0, vm.PdpsChip.MinDouble);
         vm.CancelPendingWork();
     }
+
+    [Fact]
+    public async Task OverlayVm_UncorruptedOverSocketedEquipment_AutoActivatesRuneSocketsAndNotCorrupted_AndAllowsManual2To3SocketCheck()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"sock1","total":0,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = true, LockedInitialSearch = true }, meta, ninja, client, _ => { }, () => { });
+
+        // 1. Uncorrupted 2-socket Helmet (normalMax = 1 -> over-socketed!)
+        const string helmet2Sock =
+            """
+            Item Class: Helmets
+            Rarity: Normal
+            Exceptional Archon Crown
+            --------
+            Energy Shield: 138
+            --------
+            Sockets: S S
+            --------
+            Item Level: 82
+            """;
+        var helm = Poe2ClipboardParser.Parse(helmet2Sock, meta);
+        Assert.Equal(2, helm.Metrics.AugmentSockets);
+        await vm.LoadItemAsync(helm, forcePinned: true);
+
+        Assert.True(vm.SocketsChip.IsVisible);
+        Assert.True(vm.SocketsChip.IsActive);
+        Assert.Equal(2, vm.SocketsChip.MinInt);
+        Assert.Equal("Not Corrupted", vm.CorruptedStateLabel);
+        Assert.True(vm.IsCorruptedPillActive);
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var filters = doc.RootElement.GetProperty("query").GetProperty("filters");
+            Assert.Equal(2, filters.GetProperty("equipment_filters").GetProperty("filters").GetProperty("rune_sockets").GetProperty("min").GetInt32());
+            Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
+            Assert.Equal(82, filters.GetProperty("type_filters").GetProperty("filters").GetProperty("ilvl").GetProperty("min").GetInt32());
+        }
+
+        // 2. Uncorrupted 3-socket Body Armour (normalMax = 2 -> over-socketed!)
+        const string chest3Sock =
+            """
+            Item Class: Body Armours
+            Rarity: Rare
+            Soul Shroud
+            Assassin Garb
+            --------
+            Evasion Rating: 910 (augmented)
+            --------
+            Sockets: S S S
+            --------
+            Item Level: 82
+            """;
+        var chest = Poe2ClipboardParser.Parse(chest3Sock, meta);
+        Assert.Equal(3, chest.Metrics.AugmentSockets);
+        await vm.LoadItemAsync(chest, forcePinned: true);
+
+        Assert.True(vm.SocketsChip.IsVisible);
+        Assert.True(vm.SocketsChip.IsActive);
+        Assert.Equal(3, vm.SocketsChip.MinInt);
+        Assert.Equal("Not Corrupted", vm.CorruptedStateLabel);
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var filters = doc.RootElement.GetProperty("query").GetProperty("filters");
+            Assert.Equal(3, filters.GetProperty("equipment_filters").GetProperty("filters").GetProperty("rune_sockets").GetProperty("min").GetInt32());
+            Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
+        }
+
+        // 3. Standard 0-socket Bow -> SocketsChip is visible (pre-filled to 3, inactive), and manually entering "2" or "3" activates rune_sockets + Not Corrupted!
+        const string bow0Sock =
+            """
+            Item Class: Bows
+            Rarity: Rare
+            Storm Horn
+            Gemini Bow
+            --------
+            Physical Damage: 120-220 (augmented)
+            Attacks per Second: 1.25 (augmented)
+            --------
+            Item Level: 82
+            """;
+        var bow = Poe2ClipboardParser.Parse(bow0Sock, meta);
+        await vm.LoadItemAsync(bow, forcePinned: true);
+        Assert.True(vm.SocketsChip.IsVisible);
+        Assert.False(vm.SocketsChip.IsActive);
+        Assert.Equal(3, vm.SocketsChip.MinInt);
+        Assert.Equal("Not Corrupted", vm.CorruptedStateLabel);
+
+        vm.SocketsChip.ToggleActiveCommand.Execute(null);
+        Assert.True(vm.SocketsChip.IsActive);
+        await vm.FlushPendingSearchAsync();
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var filters = doc.RootElement.GetProperty("query").GetProperty("filters");
+            Assert.Equal(3, filters.GetProperty("equipment_filters").GetProperty("filters").GetProperty("rune_sockets").GetProperty("min").GetInt32());
+            Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
+        }
+
+        vm.SocketsChip.IsActive = false;
+        vm.SocketsChip.MinText = "2";
+        Assert.True(vm.SocketsChip.IsActive);
+        await vm.FlushPendingSearchAsync();
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var filters = doc.RootElement.GetProperty("query").GetProperty("filters");
+            Assert.Equal(2, filters.GetProperty("equipment_filters").GetProperty("filters").GetProperty("rune_sockets").GetProperty("min").GetInt32());
+            Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
+        }
+    }
 }

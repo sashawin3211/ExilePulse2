@@ -749,6 +749,7 @@ public sealed class OverlayViewModel : ObservableBase
 
         IlvlChip = new EditableFilterChipVm("iLvl", hasMax: true, ScheduleSearch);
         QualityChip = new EditableFilterChipVm("Q", hasMax: false, ScheduleSearch);
+        SocketsChip = new EditableFilterChipVm("Sockets", hasMax: false, OnSocketsChipChanged);
         DpsChip = new EditableFilterChipVm("DPS", hasMax: false, ScheduleSearch);
         PdpsChip = new EditableFilterChipVm("pDPS", hasMax: false, ScheduleSearch);
         EdpsChip = new EditableFilterChipVm("eDPS", hasMax: false, ScheduleSearch);
@@ -885,6 +886,7 @@ public sealed class OverlayViewModel : ObservableBase
 
     public EditableFilterChipVm IlvlChip { get; }
     public EditableFilterChipVm QualityChip { get; }
+    public EditableFilterChipVm SocketsChip { get; }
     public EditableFilterChipVm DpsChip { get; }
     public EditableFilterChipVm PdpsChip { get; }
     public EditableFilterChipVm EdpsChip { get; }
@@ -966,6 +968,12 @@ public sealed class OverlayViewModel : ObservableBase
     }
 
     private bool? _corruptedState;
+    private bool _showCorruptedPill;
+    public bool ShowCorruptedPill { get => _showCorruptedPill; set => SetProperty(ref _showCorruptedPill, value); }
+
+    private bool _isCorruptedPillActive;
+    public bool IsCorruptedPillActive { get => _isCorruptedPillActive; set => SetProperty(ref _isCorruptedPillActive, value); }
+
     private string _corruptedStateLabel = "Any";
     public string CorruptedStateLabel { get => _corruptedStateLabel; set => SetProperty(ref _corruptedStateLabel, value); }
 
@@ -1429,6 +1437,7 @@ public sealed class OverlayViewModel : ObservableBase
         {
             ShowFilterNameBar = false;
             ShowRarityPill = false;
+            ShowCorruptedPill = false;
             ShowMirroredPill = false;
             ShowSanctifiedPill = false;
             CanUseExchangeMode = false;
@@ -1483,9 +1492,6 @@ public sealed class OverlayViewModel : ObservableBase
         OnPropertyChanged(nameof(LockBaseType));
         UpdateFilterNameLabel();
 
-        _corruptedState = item.Corrupted ? true : null;
-        UpdateCorruptedLabel();
-
         // Filter chips (EE2 FilterBtnNumeric / FilterBtnLogical)
         var isNormalBaseOrTablet = item.Rarity == Poe2ItemRarity.Normal && !item.IsCurrencyOrExchange;
         var showIlvl = item.ItemLevel > 0 && !item.IsCurrencyOrExchange && item.Rarity != Poe2ItemRarity.Gem;
@@ -1497,6 +1503,52 @@ public sealed class OverlayViewModel : ObservableBase
             item.Quality > 0 && !item.IsCurrencyOrExchange,
             item.Rarity == Poe2ItemRarity.Gem && item.Quality >= 15,
             item.Quality > 0 ? item.Quality : null);
+
+        var normalMaxSockets = ItemCategoryMapper.GetNormalMaxAugmentSockets(item.TradeCategory, item.EffectiveSearchName);
+        var isOverSocketedEquipment = item.Rarity != Poe2ItemRarity.Gem &&
+                                      !item.IsCurrencyOrExchange &&
+                                      item.Metrics.AugmentSockets > normalMaxSockets &&
+                                      (normalMaxSockets > 0 || item.Metrics.AugmentSockets > 0);
+        if (item.Rarity == Poe2ItemRarity.Gem)
+        {
+            SocketsChip.ConfigureSilent(
+                item.Metrics.AugmentSockets > 0,
+                item.Metrics.AugmentSockets >= 4,
+                item.Metrics.AugmentSockets > 0 ? item.Metrics.AugmentSockets : null);
+        }
+        else
+        {
+            var showSockets = !item.IsCurrencyOrExchange && (item.Metrics.AugmentSockets > 0 || normalMaxSockets > 0);
+            var autoEnableSockets = isOverSocketedEquipment ||
+                                    (item.IsExceptional && item.Metrics.AugmentSockets >= 2) ||
+                                    (item.Corrupted && normalMaxSockets > 0 && item.Metrics.AugmentSockets >= Math.Max(2, normalMaxSockets));
+            var defaultSocketMin = item.Metrics.AugmentSockets > 0
+                ? item.Metrics.AugmentSockets
+                : (normalMaxSockets > 0 ? normalMaxSockets + 1 : (int?)null);
+            SocketsChip.ConfigureSilent(showSockets, autoEnableSockets, defaultSocketMin);
+
+            if (isOverSocketedEquipment && !item.Corrupted &&
+                item.Rarity is Poe2ItemRarity.Normal or Poe2ItemRarity.Magic &&
+                item.ItemLevel >= 78 && showIlvl)
+            {
+                IlvlChip.ConfigureSilent(true, true, item.ItemLevel, null);
+            }
+        }
+
+        // Exiled Exchange 2 Corrupted filter parity:
+        // Modifiable wearable equipment defaults to "Not Corrupted" (false) when uncorrupted so bricked Vaal items
+        // (especially cheap corrupted 2-3 socket items!) never undercut uncorrupted crafting bases / gear.
+        ShowCorruptedPill = !item.IsCurrencyOrExchange;
+        var isModifiableSocketableGear = !item.IsCurrencyOrExchange &&
+                                         !item.Unmodifiable &&
+                                         item.Rarity != Poe2ItemRarity.Gem &&
+                                         (normalMaxSockets > 0 || isOverSocketedEquipment ||
+                                          (ItemCategoryMapper.IsEquipmentCategory(item.TradeCategory) &&
+                                           item.TradeCategory is not ("jewel" or "sanctum.relic")));
+        _corruptedState = item.Corrupted
+            ? true
+            : (isModifiableSocketableGear ? false : null);
+        UpdateCorruptedLabel();
 
         var rollRatio = Math.Clamp(_config.DefaultMinRollRatio, 0.50, 1.00);
 
@@ -1684,7 +1736,10 @@ public sealed class OverlayViewModel : ObservableBase
 
         var hasCheckedVariantMods = item.Rarity == Poe2ItemRarity.Unique &&
                                     item.Mods.Any(m => m.IsChecked && m.MatchedStat != null && m.MatchedStat.Id.Contains('|', StringComparison.Ordinal));
-        var isDbPricedSimpleUnique = item.Rarity == Poe2ItemRarity.Unique && HasNinjaQuote && !hasCheckedVariantMods;
+        var isDbPricedSimpleUnique = item.Rarity == Poe2ItemRarity.Unique &&
+                                     HasNinjaQuote &&
+                                     !hasCheckedVariantMods &&
+                                     !SocketsChip.IsActive;
 
         var shouldInitialSearch = forcePinned ? _config.LockedInitialSearch : _config.SmartInitialSearch;
         if (isDbPricedSimpleUnique && !forcePinned)
@@ -1744,6 +1799,7 @@ public sealed class OverlayViewModel : ObservableBase
         HasStackValue = false;
         ShowFilterNameBar = false;
         ShowRarityPill = false;
+        ShowCorruptedPill = false;
         ShowMirroredPill = false;
         ShowSanctifiedPill = false;
         CanUseExchangeMode = false;
@@ -2218,11 +2274,16 @@ public sealed class OverlayViewModel : ObservableBase
         MinEnergyShield = EsChip.MinInt,
         FilterSpirit = SpiritChip.IsActive,
         MinSpirit = SpiritChip.MinInt,
+        FilterAugmentSockets = item.Rarity != Poe2ItemRarity.Gem && SocketsChip.IsActive,
+        MinAugmentSockets = item.Rarity != Poe2ItemRarity.Gem ? SocketsChip.MinInt : null,
+        MaxAugmentSockets = item.Rarity != Poe2ItemRarity.Gem ? SocketsChip.MaxInt : null,
 
         FilterWaystoneTier = WaystoneChip.IsActive,
         MinWaystoneTier = WaystoneChip.MinInt,
         FilterGemLevel = GemLevelChip.IsActive,
-        MinGemLevel = GemLevelChip.MinInt
+        MinGemLevel = GemLevelChip.MinInt,
+        FilterGemSockets = item.Rarity == Poe2ItemRarity.Gem && SocketsChip.IsActive,
+        MinGemSockets = item.Rarity == Poe2ItemRarity.Gem ? SocketsChip.MinInt : null
     };
 
     private void RebuildVisibleMods()
@@ -2517,6 +2578,16 @@ public sealed class OverlayViewModel : ObservableBase
         };
     }
 
+    private void OnSocketsChipChanged()
+    {
+        if (SocketsChip.IsActive && _currentItem is { Corrupted: false } && _corruptedState == null)
+        {
+            _corruptedState = false;
+            UpdateCorruptedLabel();
+        }
+        ScheduleSearch();
+    }
+
     private void CycleCorruptedFilter()
     {
         _corruptedState = _corruptedState switch
@@ -2531,6 +2602,7 @@ public sealed class OverlayViewModel : ObservableBase
 
     private void UpdateCorruptedLabel()
     {
+        IsCorruptedPillActive = _corruptedState.HasValue;
         CorruptedStateLabel = _corruptedState switch
         {
             false => "Not Corrupted",
@@ -2538,12 +2610,18 @@ public sealed class OverlayViewModel : ObservableBase
             _ => "Corrupted: Any"
         };
         CorruptedBrush = AppleThemeManager.IsLight
-            ? (_corruptedState == true
-                ? new SolidColorBrush(WpfColor.FromRgb(215, 0, 21))
-                : new SolidColorBrush(WpfColor.FromRgb(110, 110, 115)))
-            : (_corruptedState == true
-                ? new SolidColorBrush(WpfColor.FromRgb(255, 69, 58))
-                : new SolidColorBrush(WpfColor.FromRgb(142, 142, 147)));
+            ? (_corruptedState switch
+            {
+                true => new SolidColorBrush(WpfColor.FromRgb(215, 0, 21)),
+                false => new SolidColorBrush(WpfColor.FromRgb(20, 125, 68)),
+                _ => new SolidColorBrush(WpfColor.FromRgb(110, 110, 115))
+            })
+            : (_corruptedState switch
+            {
+                true => new SolidColorBrush(WpfColor.FromRgb(255, 69, 58)),
+                false => new SolidColorBrush(WpfColor.FromRgb(48, 209, 88)),
+                _ => new SolidColorBrush(WpfColor.FromRgb(142, 142, 147))
+            });
     }
 
     private void SetTradeMode(bool useExchange)
@@ -2583,6 +2661,7 @@ public sealed class OverlayViewModel : ObservableBase
     {
         IlvlChip.ConfigureSilent(false, false, null, null);
         QualityChip.ConfigureSilent(false, false, null);
+        SocketsChip.ConfigureSilent(false, false, null);
         DpsChip.ConfigureSilent(false, false, null);
         PdpsChip.ConfigureSilent(false, false, null);
         EdpsChip.ConfigureSilent(false, false, null);

@@ -43,6 +43,9 @@ public sealed class TradeSearchOptions
     public int? MinSpirit { get; set; }
     public bool FilterAugmentSockets { get; set; }
     public int? MinAugmentSockets { get; set; }
+    public int? MaxAugmentSockets { get; set; }
+    public bool FilterGemSockets { get; set; }
+    public int? MinGemSockets { get; set; }
     public bool FilterWaystoneTier { get; set; }
     public int? MinWaystoneTier { get; set; }
     public bool FilterGemLevel { get; set; }
@@ -201,7 +204,13 @@ public sealed class Poe2TradeApiClient
         if (opts.FilterEvasion && opts.MinEvasion is > 0) equipFiltersInner["ev"] = new { min = opts.MinEvasion.Value };
         if (opts.FilterEnergyShield && opts.MinEnergyShield is > 0) equipFiltersInner["es"] = new { min = opts.MinEnergyShield.Value };
         if (opts.FilterSpirit && opts.MinSpirit is > 0) equipFiltersInner["spirit"] = new { min = opts.MinSpirit.Value };
-        if (opts.FilterAugmentSockets && opts.MinAugmentSockets is > 0) equipFiltersInner["rune_sockets"] = new { min = opts.MinAugmentSockets.Value };
+        if (opts.FilterAugmentSockets && (opts.MinAugmentSockets is > 0 || opts.MaxAugmentSockets is > 0))
+        {
+            var sockObj = new Dictionary<string, object?>();
+            if (opts.MinAugmentSockets is > 0) sockObj["min"] = opts.MinAugmentSockets.Value;
+            if (opts.MaxAugmentSockets is > 0) sockObj["max"] = opts.MaxAugmentSockets.Value;
+            equipFiltersInner["rune_sockets"] = sockObj;
+        }
 
         if (equipFiltersInner.Count > 0)
             filters["equipment_filters"] = new { filters = equipFiltersInner };
@@ -221,6 +230,8 @@ public sealed class Poe2TradeApiClient
             miscFiltersInner["corrupted"] = new { option = opts.FilterCorrupted.Value ? "true" : "false" };
         if (opts.FilterGemLevel && opts.MinGemLevel is > 0)
             miscFiltersInner["gem_level"] = new { min = opts.MinGemLevel.Value };
+        if (opts.FilterGemSockets && opts.MinGemSockets is > 0)
+            miscFiltersInner["gem_sockets"] = new { min = opts.MinGemSockets.Value };
         if (opts.FilterIdentified.HasValue)
             miscFiltersInner["identified"] = new { option = opts.FilterIdentified.Value ? "true" : "false" };
         if (opts.FilterMirrored.HasValue)
@@ -543,6 +554,14 @@ public sealed class Poe2TradeApiClient
                     }
                 }
 
+                var itemSocketsCount = 0;
+                if (itemObj.TryGetProperty("sockets", out var sockArr) && sockArr.ValueKind == JsonValueKind.Array)
+                    itemSocketsCount = sockArr.GetArrayLength();
+
+                var headerBadges = new List<string>(4);
+                if (itemSocketsCount >= 2)
+                    headerBadges.Add($"{itemSocketsCount}S");
+
                 if (itemObj.TryGetProperty("extended", out var extObj) && extObj.ValueKind == JsonValueKind.Object)
                 {
                     var extDps = extObj.TryGetProperty("dps", out var dpsEl) && dpsEl.TryGetDouble(out var dv) ? dv : 0.0;
@@ -550,12 +569,14 @@ public sealed class Poe2TradeApiClient
                     var extEdps = extObj.TryGetProperty("edps", out var edpsEl) && edpsEl.TryGetDouble(out var edv) ? edv : 0.0;
                     if (extDps > 0.5)
                     {
-                        var dpsParts = new List<string>(3) { $"DPS {extDps:0.#}" };
-                        if (extPdps > 0.5) dpsParts.Add($"pDPS {extPdps:0.#}");
-                        if (extEdps > 0.5) dpsParts.Add($"eDPS {extEdps:0.#}");
-                        mods.Add($"[{string.Join(" · ", dpsParts)}]");
+                        headerBadges.Add($"DPS {extDps:0.#}");
+                        if (extPdps > 0.5) headerBadges.Add($"pDPS {extPdps:0.#}");
+                        if (extEdps > 0.5) headerBadges.Add($"eDPS {extEdps:0.#}");
                     }
                 }
+
+                if (headerBadges.Count > 0)
+                    mods.Add($"[{string.Join(" · ", headerBadges)}]");
 
                 // PoE 2 returns mods as JSON objects with "description" (and [Key|Display] links) OR plain strings!
                 foreach (var modArrayName in new[] { "runeMods", "enchantMods", "implicitMods", "fracturedMods", "desecratedMods", "explicitMods" })
