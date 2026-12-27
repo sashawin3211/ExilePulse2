@@ -41,7 +41,9 @@ public sealed class NativeOverlayHooks : IDisposable
     private const int VK_F5 = 0x74;
     private const int VK_F6 = 0x75;
 
+    private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
@@ -142,6 +144,11 @@ public sealed class NativeOverlayHooks : IDisposable
         public ushort wParamL;
         public ushort wParamH;
     }
+
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
@@ -588,14 +595,35 @@ public sealed class NativeOverlayHooks : IDisposable
         if (hwnd == IntPtr.Zero)
             return false;
 
+        var hasDwm = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out var dwm, Marshal.SizeOf<RECT>()) == 0 &&
+                     dwm.Right - dwm.Left > 0 && dwm.Bottom - dwm.Top > 0;
+
         if (GetClientRect(hwnd, out var client))
         {
+            var cw = client.Right - client.Left;
+            var ch = client.Bottom - client.Top;
             var pt = new POINT { X = client.Left, Y = client.Top };
-            if (ClientToScreen(hwnd, ref pt) && client.Right - client.Left > 0 && client.Bottom - client.Top > 0)
+            if (ClientToScreen(hwnd, ref pt) && cw > 0 && ch > 0)
             {
-                bounds = new System.Drawing.Rectangle(pt.X, pt.Y, client.Right - client.Left, client.Bottom - client.Top);
+                // If DXGI Fullscreen Swapchain scaling stretches a smaller render buffer (e.g. 2560x1440 2K) across a larger
+                // physical display (e.g. 3840x2160 4K), DWM extended frame bounds reflects the real desktop pixels seen by CopyFromScreen & SetCursorPos.
+                if (hasDwm &&
+                    (dwm.Right - dwm.Left) > cw + 120 &&
+                    (dwm.Bottom - dwm.Top) > ch + 120)
+                {
+                    bounds = new System.Drawing.Rectangle(dwm.Left, dwm.Top, dwm.Right - dwm.Left, dwm.Bottom - dwm.Top);
+                    return true;
+                }
+
+                bounds = new System.Drawing.Rectangle(pt.X, pt.Y, cw, ch);
                 return true;
             }
+        }
+
+        if (hasDwm)
+        {
+            bounds = new System.Drawing.Rectangle(dwm.Left, dwm.Top, dwm.Right - dwm.Left, dwm.Bottom - dwm.Top);
+            return true;
         }
 
         if (GetWindowRect(hwnd, out var win) && win.Right - win.Left > 0 && win.Bottom - win.Top > 0)
@@ -625,7 +653,28 @@ public sealed class NativeOverlayHooks : IDisposable
         return null;
     }
 
-    public static void SetCursorScreenPosition(int x, int y) => _ = SetCursorPos(x, y);
+    public static void SetCursorScreenPosition(int x, int y)
+    {
+        _ = SetCursorPos(x, y);
+        // Nudge Win32/DX12/Vulkan mouse input stream with a 0-delta hardware move packet so PoE 2 updates UI hover immediately!
+        var nudge = new INPUT
+        {
+            type = INPUT_MOUSE,
+            u = new InputUnion
+            {
+                mi = new MOUSEINPUT
+                {
+                    dx = 0,
+                    dy = 0,
+                    mouseData = 0,
+                    dwFlags = MOUSEEVENTF_MOVE,
+                    time = 0,
+                    dwExtraInfo = InjectedTag
+                }
+            }
+        };
+        _ = SendInput(1, [nudge], Marshal.SizeOf<INPUT>());
+    }
 
     public async Task<string?> MoveAndCopyItemFastAsync(int screenX, int screenY, CancellationToken ct)
     {
@@ -637,8 +686,8 @@ public sealed class NativeOverlayHooks : IDisposable
             throw new OperationCanceledException();
         }
 
-        _ = SetCursorPos(screenX, screenY);
-        await Task.Delay(18, ct);
+        SetCursorScreenPosition(screenX, screenY);
+        await Task.Delay(26, ct);
 
         var cur = GetCursorScreenPosition();
         if (Math.Abs(cur.X - screenX) > 75 || Math.Abs(cur.Y - screenY) > 75)
@@ -667,50 +716,52 @@ public sealed class NativeOverlayHooks : IDisposable
             await Task.Delay(8, ct);
         }
 
-        ReconcileModifierStatesFromOs();
-        var plan = ClipboardCopyPlan.Create(
-            physicalCtrlHeld: IsCtrlPhysicallyHeld(),
-            physicalAltHeld: false,
-            physicalShiftHeld: false);
-
-        var seqBefore = GetClipboardSequenceNumber();
-        var injectedCtrlDown = false;
-        try
+        for (var copyTry = 0; copyTry < 2; copyTry++)
         {
-            if (plan.InjectCtrlDown)
+            if (copyTry > 0)
+            {
+                SetCursorScreenPosition(screenX, screenY);
+                await Task.Delay(22, ct);
+            }
+
+            var seqBefore = GetClipboardSequenceNumber();
+            // Always assert VK_LCONTROL down right before VK_C so releasing physical Ctrl mid-sweep can NEVER emit a bare 'C' (Character panel)!
+            try
             {
                 _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: false)], Marshal.SizeOf<INPUT>());
-                injectedCtrlDown = true;
                 await Task.Delay(6, ct);
+
+                _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: false)], Marshal.SizeOf<INPUT>());
+                await Task.Delay(12, ct);
+                _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: true)], Marshal.SizeOf<INPUT>());
             }
-
-            _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: false)], Marshal.SizeOf<INPUT>());
-            await Task.Delay(12, ct);
-            _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: true)], Marshal.SizeOf<INPUT>());
-        }
-        finally
-        {
-            if (injectedCtrlDown && plan.InjectCtrlUp)
-                _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
-        }
-
-        var sw = Stopwatch.StartNew();
-        var copiedFresh = false;
-        while (sw.ElapsedMilliseconds < 65)
-        {
-            if (GetClipboardSequenceNumber() != seqBefore)
+            finally
             {
-                copiedFresh = true;
-                break;
+                ReconcileModifierStatesFromOs();
+                if (!IsCtrlPhysicallyHeld())
+                    _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
             }
-            await Task.Delay(3, ct);
+
+            var sw = Stopwatch.StartNew();
+            var copiedFresh = false;
+            while (sw.ElapsedMilliseconds < 70)
+            {
+                if (GetClipboardSequenceNumber() != seqBefore)
+                {
+                    copiedFresh = true;
+                    break;
+                }
+                await Task.Delay(3, ct);
+            }
+
+            if (copiedFresh)
+            {
+                await Task.Delay(4, ct);
+                return ReadClipboardTextSafe();
+            }
         }
 
-        if (!copiedFresh)
-            return null;
-
-        await Task.Delay(4, ct);
-        return ReadClipboardTextSafe();
+        return null;
     }
 
     public static void ApplyClickThroughCaptureExcludedStyle(Window window)

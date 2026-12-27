@@ -40,6 +40,43 @@ public sealed class RitualScannerService
         _hudWindow.DismissHud();
     }
 
+    public bool IsForegroundRitualVisibleAtCursor(NativeOverlayHooks.POINT cursorPx)
+    {
+        if (!NativeOverlayHooks.IsPoe2Foreground() ||
+            !NativeOverlayHooks.TryGetForegroundWindowBounds(out var clientScreenPx) ||
+            clientScreenPx.Width < 640 ||
+            clientScreenPx.Height < 360)
+        {
+            return false;
+        }
+
+        // Only intercept Ctrl+D on an item when the cursor is inside the left/center Ritual Favours region (not the right-side Inventory!)
+        var activeW = Math.Min(clientScreenPx.Width, (int)Math.Round(clientScreenPx.Height * RitualGridDetector.MaxActiveAspectRatio));
+        var activeLeft = (clientScreenPx.Width - activeW) / 2;
+        var relX = cursorPx.X - clientScreenPx.Left;
+        if (relX < activeLeft || relX > activeLeft + (int)Math.Round(activeW * 0.62))
+            return false;
+
+        try
+        {
+            using var clientBmp = CaptureRegion(clientScreenPx);
+            var det = RitualGridDetector.Detect(clientBmp);
+            if (!det.IsPresent)
+                return false;
+
+            var gridScreen = new Rectangle(
+                clientScreenPx.Left + det.GridBoundsPx.Left - (int)det.CellSizePx,
+                clientScreenPx.Top + det.GridBoundsPx.Top - (int)(det.CellSizePx * 2),
+                det.GridBoundsPx.Width + (int)(det.CellSizePx * 2),
+                det.GridBoundsPx.Height + (int)(det.CellSizePx * 3));
+            return gridScreen.Contains(cursorPx.X, cursorPx.Y);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> TryScanForegroundRitualAsync(bool parkCursorToClearTooltip)
     {
         if (_isSweepRunning)
@@ -64,15 +101,15 @@ public sealed class RitualScannerService
 
         try
         {
-            // When triggered via F6 / Ctrl+Shift+D, cursor might be hovering an item inside the Favours grid,
-            // opening a large item tooltip that occludes neighbouring cells. Park cursor at safe left margin for 1 frame first.
+            // When triggered while cursor hovers an item inside Favours, a large item tooltip can occlude neighbouring cells.
+            // Park cursor at safe left margin for ~2 frames first so PoE 2 hides any hovered item tooltip cleanly.
             if (parkCursorToClearTooltip)
             {
                 var safeX = clientScreenPx.Left + 14;
                 var safeY = clientScreenPx.Top + clientScreenPx.Height / 2;
                 NativeOverlayHooks.SetCursorScreenPosition(safeX, safeY);
                 movedToPark = true;
-                await Task.Delay(20, ct);
+                await Task.Delay(45, ct);
             }
 
             RitualGridDetection detection;

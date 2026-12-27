@@ -1135,6 +1135,55 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Assert.False(stashDet.IsPresent);
         }
 
+        // 2b. 2K (2560x1440) stress cases that previously broke in 2K:
+        //     - All 12/12 columns packed with items + red/orange item in bottom-right cell (col 11, row 9)
+        //     - 2K 16:10 (2560x1600) width-clamped UI scale (cell=70.18, top=436)
+        //     - 2K Windowed (2560x1377 & 2560x1369) with taskbar & titlebar
+        //     - PerMonitorV2 DPI manifest present in app.manifest
+        using (var full2k = RenderSyntheticRitualOrStashFrame(2560, 1440, 410, 356, 70.18, rows: 10, withCandles: true))
+        {
+            using (var gf = System.Drawing.Graphics.FromImage(full2k))
+            using (var redSlot = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(128, 18, 22)))
+            using (var goldArt = new System.Drawing.Pen(System.Drawing.Color.FromArgb(220, 175, 65), 2f))
+            {
+                for (var c = 0; c < 12; c++)
+                {
+                    for (var r = 0; r < 10; r++)
+                    {
+                        var sx = (int)Math.Round(410 + c * 70.18 + 1);
+                        var sy = (int)Math.Round(356 + r * 70.18 + 1);
+                        gf.FillRectangle(redSlot, sx, sy, 68, 68);
+                        gf.DrawEllipse(goldArt, sx + 16, sy + 16, 36, 36);
+                    }
+                }
+            }
+
+            var detFull2k = ExilePulse2.App.Services.RitualGridDetector.Detect(full2k);
+            Assert.True(detFull2k.IsPresent, "2K 2560x1440 with 12/12 full columns & red bottom-right slot must detect!");
+            Assert.InRange(detFull2k.GridLeftPx, 407, 413);
+            Assert.InRange(detFull2k.GridTopPx, 353, 359);
+            Assert.Equal(120, detFull2k.OccupiedCellCount);
+        }
+
+        using (var laptop2k16x10 = RenderSyntheticRitualOrStashFrame(2560, 1600, 410, 436, 70.18, rows: 10, withCandles: true))
+        {
+            var det16x10 = ExilePulse2.App.Services.RitualGridDetector.Detect(laptop2k16x10);
+            Assert.True(det16x10.IsPresent, "2K 16:10 (2560x1600) width-clamped UI scale must detect!");
+            Assert.InRange(det16x10.GridLeftPx, 407, 413);
+            Assert.InRange(det16x10.GridTopPx, 433, 439);
+        }
+
+        using (var win2k = RenderSyntheticRitualOrStashFrame(2560, 1377, 392, 340, 67.11, rows: 10, withCandles: true))
+        {
+            var detWin2k = ExilePulse2.App.Services.RitualGridDetector.Detect(win2k);
+            Assert.True(detWin2k.IsPresent, "Windowed 2K (2560x1377) must detect!");
+            Assert.InRange(detWin2k.GridLeftPx, 389, 395);
+            Assert.InRange(detWin2k.GridTopPx, 337, 343);
+        }
+
+        var manifestXml = File.ReadAllText(Path.Combine(GetPoe2PriceCheckerRoot(), "src", "ExilePulse2.App", "app.manifest"));
+        Assert.Contains("PerMonitorV2", manifestXml, StringComparison.Ordinal);
+
         // 3. Verify PoE 2 item class footprints (1x1 Omen, 2x1 Belt, 1x2 Flask/Tablet, 2x2 Helmet, 2x3 Body Armour, 1x3..2x4 Sceptre)
         var omenFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Currency, ItemClassRaw = "Omen" });
         Assert.True(omenFp.IsFixed && omenFp.MinCols == 1 && omenFp.MinRows == 1);

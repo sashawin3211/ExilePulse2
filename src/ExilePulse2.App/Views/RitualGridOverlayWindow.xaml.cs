@@ -304,6 +304,20 @@ public partial class RitualGridOverlayWindow : Window
             _gridScreenPx.Width,
             _gridScreenPx.Height);
 
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        Left = _gridScreenPx.Left / sx;
+        Top = _gridScreenPx.Top / sy;
+        Width = _gridScreenPx.Width / sx;
+        Height = _gridScreenPx.Height / sy;
+        NativeOverlayHooks.MoveWindowPhysicalPixels(
+            this,
+            _gridScreenPx.Left,
+            _gridScreenPx.Top,
+            _gridScreenPx.Width,
+            _gridScreenPx.Height);
+
         _presenceTimer.Start();
     }
 

@@ -56,11 +56,12 @@ public static class RitualGridDetector
     // Measured PoE 2 reference layout constants normalized to 1440px client height.
     // PoE 2 scales all interface panels purely by client height H (up to 2.4:1 aspect ratio, centered beyond 2.4:1).
     public const double ReferenceHeight = 1440.0;
+    public const double ReferenceWidth = 2560.0;
     public const double ReferenceCellPx = 70.18;
     public const double ReferenceGridTopKeyboardMouse = 356.0;
     public const double ReferenceGridTopController = 411.0;
     public const double MaxActiveAspectRatio = 2.4;
-    public const double MinimumGridSnrX = 2.25;
+    public const double MinimumGridSnrX = 1.75;
 
     public static RitualGridDetection Detect(Bitmap clientBitmap)
     {
@@ -69,9 +70,19 @@ public static class RitualGridDetector
 
         var w = clientBitmap.Width;
         var h = clientBitmap.Height;
-        var scale = h / ReferenceHeight;
-        var cellEst = ReferenceCellPx * scale;
-        if (cellEst < 14.0)
+        var scaleH = h / ReferenceHeight;
+        var scaleW = w / ReferenceWidth;
+
+        // PoE 2 scales UI by client height on >= 16:9 displays, and clamps UI scale by width on narrower (< 16:9 / 16:10 / windowed) viewports.
+        var minUiScale = Math.Min(scaleH, scaleW);
+        var maxUiScale = (double)w / h <= 1.92
+            ? Math.Max(scaleH, Math.Min(scaleW, scaleH * 1.10))
+            : scaleH;
+
+        var cMin = Math.Max(14.0, ReferenceCellPx * minUiScale * 0.91);
+        var cMax = ReferenceCellPx * maxUiScale * 1.065;
+        var cellMid = 0.5 * (cMin + cMax);
+        if (cMax < 14.0 || cMin > cMax)
             return RitualGridDetection.Empty;
 
         var rect = new Rectangle(0, 0, w, h);
@@ -87,21 +98,27 @@ public static class RitualGridDetector
             clientBitmap.UnlockBits(bmpData);
         }
 
-        // PoE 2 centers a 2.4:1 viewport on super-ultrawide (32:9) monitors; Favours sits in the left/center-left 65% of that active frame.
+        // PoE 2 centers a 2.4:1 viewport on super-ultrawide (32:9) monitors; Favours sits in the left/center-left 70% of that active frame.
         var activeW = Math.Min(w, (int)Math.Round(h * MaxActiveAspectRatio));
         var activeLeft = (w - activeW) / 2;
-        var xMin = Math.Max(4, activeLeft);
-        var xMax = Math.Min(w - 4, activeLeft + (int)Math.Round(activeW * 0.66));
+        var xMin = Math.Max(6, activeLeft);
+        var xMax = Math.Min(w - 8, activeLeft + (int)Math.Round(activeW * 0.70));
 
-        var yBand0 = Math.Max(4, (int)Math.Round(ReferenceGridTopKeyboardMouse * scale));
-        var yBand1 = Math.Min(h - 4, (int)Math.Round((ReferenceGridTopKeyboardMouse + 10.0 * ReferenceCellPx) * scale));
-        if (xMax - xMin < (int)(12.5 * cellEst) || yBand1 <= yBand0 + 40)
+        // Middle vertical band [26%..73% H] stays purely inside the 12x10 grid across 16:9, 16:10, 21:9, windowed, and controller layouts.
+        var yBand0 = Math.Max(4, (int)Math.Round(h * 0.26));
+        var yBand1 = Math.Min(h - 4, (int)Math.Round(h * 0.73));
+        if (xMax - xMin < (int)(12.2 * cMin) || yBand1 <= yBand0 + 40)
             return RitualGridDetection.Empty;
 
-        // 1. Build 1D vertical edge profile across the Favours horizontal search band
-        var colEdge = new double[xMax + 2];
-        var yStep = h >= 1400 ? 2 : 1;
-        for (var x = xMin; x <= xMax; x++)
+        // 1. Build 1D vertical edge profile + local inner-slot margin baselines (immune to 12/12 full item columns!)
+        var colEdge = new double[w];
+        var yStep = h >= 1350 ? 2 : 1;
+        var marginD1 = Math.Clamp((int)Math.Round(cellMid * 0.065), 3, 9);
+        var marginD2 = Math.Clamp((int)Math.Round(cellMid * 0.115), 5, 14);
+        var profileMinX = Math.Max(2, xMin - marginD2 - 2);
+        var profileMaxX = Math.Min(w - 3, xMax + marginD2 + 2);
+
+        for (var x = profileMinX; x <= profileMaxX; x++)
         {
             var sum = 0.0;
             for (var y = yBand0; y < yBand1; y += yStep)
@@ -114,101 +131,202 @@ public static class RitualGridDetector
             colEdge[x] = sum;
         }
 
-        // 2. Comb-filter search for 13 vertical grid lines (12 columns) around cellEst ± 3.5%
-        var bestXScore = -1.0;
-        var bestX = xMin;
-        var bestCell = cellEst;
-        var cStep = Math.Max(0.05, cellEst * 0.0025);
+        var colPeak = new double[w];
+        var colLeftBase = new double[w];
+        var colRightBase = new double[w];
+        for (var x = xMin; x <= xMax; x++)
+        {
+            var pk = colEdge[x];
+            if (colEdge[x - 1] > pk) pk = colEdge[x - 1];
+            if (colEdge[x + 1] > pk) pk = colEdge[x + 1];
+            colPeak[x] = pk;
 
-        for (var c = cellEst * 0.965; c <= cellEst * 1.035; c += cStep)
+            colLeftBase[x] = Math.Min(colEdge[Math.Max(profileMinX, x - marginD1)], colEdge[Math.Max(profileMinX, x - marginD2)]);
+            colRightBase[x] = Math.Min(colEdge[Math.Min(profileMaxX, x + marginD1)], colEdge[Math.Min(profileMaxX, x + marginD2)]);
+        }
+
+        // 2. Local-prominence comb-filter search for 13 vertical grid lines (12 columns) across [cMin..cMax]
+        var bestXProm = double.NegativeInfinity;
+        var bestX = xMin;
+        var bestCell = cellMid;
+        var cStep = Math.Max(0.05, cellMid * 0.0025);
+
+        for (var c = cMin; c <= cMax; c += cStep)
         {
             var gridW = (int)Math.Ceiling(RitualGridDetection.Columns * c);
             var maxX0 = xMax - gridW - 2;
+            if (maxX0 < xMin)
+                continue;
+
             for (var x0 = xMin; x0 <= maxX0; x0++)
             {
-                var lineSum = 0.0;
-                for (var k = 0; k <= RitualGridDetection.Columns; k++)
+                var lx0 = x0;
+                var lx12 = (int)Math.Round(x0 + RitualGridDetection.Columns * c);
+                var promSum = (colPeak[lx0] - colRightBase[lx0]) + (colPeak[lx12] - colLeftBase[lx12]);
+
+                for (var k = 1; k < RitualGridDetection.Columns; k++)
                 {
                     var lx = (int)Math.Round(x0 + k * c);
-                    var peak = colEdge[lx];
-                    if (colEdge[lx - 1] > peak) peak = colEdge[lx - 1];
-                    if (colEdge[lx + 1] > peak) peak = colEdge[lx + 1];
-                    lineSum += peak;
+                    var innerBase = 0.5 * (colLeftBase[lx] + colRightBase[lx]);
+                    promSum += colPeak[lx] - innerBase;
                 }
 
-                if (lineSum > bestXScore)
+                if (promSum > bestXProm)
                 {
-                    bestXScore = lineSum;
+                    bestXProm = promSum;
                     bestX = x0;
                     bestCell = c;
                 }
             }
         }
 
-        if (bestXScore <= 0)
+        if (bestXProm <= 0)
             return RitualGridDetection.Empty;
 
-        // Compute horizontal periodicity SNR: 13 grid border lines vs 12 mid-cell interiors
-        var lineMean = bestXScore / (RitualGridDetection.Columns + 1.0);
-        var midSum = 0.0;
-        for (var k = 0; k < RitualGridDetection.Columns; k++)
+        // Compute local periodic SNR: 13 grid border peaks vs their immediate 4..8px inner-slot padding baselines
+        double rawPeakSum = 0.0, rawMarginSum = 0.0;
+        for (var k = 0; k <= RitualGridDetection.Columns; k++)
         {
-            var mx = Math.Clamp((int)Math.Round(bestX + (k + 0.5) * bestCell), xMin, xMax);
-            midSum += colEdge[mx];
+            var lx = Math.Clamp((int)Math.Round(bestX + k * bestCell), xMin, xMax);
+            rawPeakSum += colPeak[lx];
+            rawMarginSum += k == 0
+                ? colRightBase[lx]
+                : (k == RitualGridDetection.Columns ? colLeftBase[lx] : 0.5 * (colLeftBase[lx] + colRightBase[lx]));
         }
-        var midMean = Math.Max(1.0, midSum / RitualGridDetection.Columns);
-        var snrX = lineMean / midMean;
+
+        var lineMean = rawPeakSum / (RitualGridDetection.Columns + 1.0);
+        var marginMean = Math.Max(1.0, rawMarginSum / (RitualGridDetection.Columns + 1.0));
+        var snrX = lineMean / marginMean;
         if (snrX < MinimumGridSnrX)
             return RitualGridDetection.Empty;
 
-        // 3. Refine vertical origin around Keyboard/Mouse (356 @ 1440p) and Controller (411 @ 1440p),
-        // guarding against +1 row downward shift into the orange Ritual candles at the bottom corners.
-        var bestYScore = double.NegativeInfinity;
-        var bestY = -1;
-        var yRadius = Math.Max(4, (int)Math.Round(13.0 * scale));
+        // 3. Find exact vertical origin bestY across [14%..46% H] using:
+        //    (a) 11 horizontal grid-line local prominence, AND
+        //    (b) 13-column vertical grid prominence inside Row 0 & Row 9 vs guard bands above Row 0 (Tribute header) & below Row 9 (Offer Tribute bar).
         var gridWidthPx = (int)Math.Round(RitualGridDetection.Columns * bestCell);
         var gridHeightPx = (int)Math.Round(RitualGridDetection.Rows * bestCell);
-        var xSampleStep = Math.Max(2, gridWidthPx / 140);
+        if (bestX + gridWidthPx >= w - 2 || gridHeightPx >= h - 16)
+            return RitualGridDetection.Empty;
 
-        foreach (var refTop in new[] { ReferenceGridTopKeyboardMouse, ReferenceGridTopController })
+        var xSampleStep = Math.Max(2, gridWidthPx / 160);
+        var xSamplesCount = Math.Max(1, gridWidthPx / xSampleStep);
+        var rowHorizEdge = new double[h];
+        var vertPromPrefix = new double[h + 1];
+
+        var gridLineXs = new int[RitualGridDetection.Columns + 1];
+        for (var k = 0; k <= RitualGridDetection.Columns; k++)
+            gridLineXs[k] = Math.Clamp((int)Math.Round(bestX + k * bestCell), 3, w - 4);
+
+        var vOff = Math.Clamp((int)Math.Round(bestCell * 0.08), 3, 10);
+
+        for (var y = 2; y < h - 2; y++)
         {
-            var yCenter = (int)Math.Round(refTop * scale);
-            var yStart = Math.Max(4, yCenter - yRadius);
-            var yEnd = Math.Min(h - gridHeightPx - 4, yCenter + yRadius);
-
-            for (var y0 = yStart; y0 <= yEnd; y0++)
+            var hDiff = 0.0;
+            for (var x = bestX; x < bestX + gridWidthPx; x += xSampleStep)
             {
-                if (HasCandleFlameIntrusionInBottomRightCell(bytes, stride, w, h, bestX, y0, bestCell))
-                    continue;
+                var i1 = y * stride + x * 4;
+                var i0 = (y - 1) * stride + x * 4;
+                var lum1 = (bytes[i1] + bytes[i1 + 1] + bytes[i1 + 2]) * (1.0 / 3.0);
+                var lum0 = (bytes[i0] + bytes[i0 + 1] + bytes[i0 + 2]) * (1.0 / 3.0);
+                hDiff += Math.Abs(lum1 - lum0);
+            }
+            rowHorizEdge[y] = hDiff / xSamplesCount;
 
-                var rowEdgeSum = 0.0;
-                for (var r = 0; r <= RitualGridDetection.Rows; r++)
+            var vPromRow = 0.0;
+            var yRowOff = y * stride;
+            for (var k = 0; k <= RitualGridDetection.Columns; k++)
+            {
+                var lx = gridLineXs[k];
+                var bestPk = 0.0;
+                for (var dx = -1; dx <= 1; dx++)
                 {
-                    var ly = Math.Clamp((int)Math.Round(y0 + r * bestCell), 1, h - 2);
-                    var bestLine = 0.0;
-                    for (var dy = -1; dy <= 1; dy++)
-                    {
-                        var yy = Math.Clamp(ly + dy, 1, h - 2);
-                        var diff = 0.0;
-                        for (var x = bestX; x < bestX + gridWidthPx; x += xSampleStep)
-                        {
-                            var i1 = yy * stride + x * 4;
-                            var i0 = (yy - 1) * stride + x * 4;
-                            var lum1 = (bytes[i1] + bytes[i1 + 1] + bytes[i1 + 2]) * (1.0 / 3.0);
-                            var lum0 = (bytes[i0] + bytes[i0 + 1] + bytes[i0 + 2]) * (1.0 / 3.0);
-                            diff += Math.Abs(lum1 - lum0);
-                        }
-                        if (diff > bestLine)
-                            bestLine = diff;
-                    }
-                    rowEdgeSum += bestLine;
+                    var idx = yRowOff + (lx + dx) * 4;
+                    var d = Math.Abs((bytes[idx] + bytes[idx + 1] + bytes[idx + 2]) - (bytes[idx - 4] + bytes[idx - 3] + bytes[idx - 2])) * (1.0 / 3.0);
+                    if (d > bestPk) bestPk = d;
                 }
 
-                if (rowEdgeSum > bestYScore)
+                double baseVal;
+                if (k == 0)
                 {
-                    bestYScore = rowEdgeSum;
-                    bestY = y0;
+                    var ir = yRowOff + Math.Min(w - 2, lx + vOff) * 4;
+                    baseVal = Math.Abs((bytes[ir] + bytes[ir + 1] + bytes[ir + 2]) - (bytes[ir - 4] + bytes[ir - 3] + bytes[ir - 2])) * (1.0 / 3.0);
                 }
+                else if (k == RitualGridDetection.Columns)
+                {
+                    var il = yRowOff + Math.Max(2, lx - vOff) * 4;
+                    baseVal = Math.Abs((bytes[il] + bytes[il + 1] + bytes[il + 2]) - (bytes[il - 4] + bytes[il - 3] + bytes[il - 2])) * (1.0 / 3.0);
+                }
+                else
+                {
+                    var il = yRowOff + Math.Max(2, lx - vOff) * 4;
+                    var ir = yRowOff + Math.Min(w - 2, lx + vOff) * 4;
+                    var dl = Math.Abs((bytes[il] + bytes[il + 1] + bytes[il + 2]) - (bytes[il - 4] + bytes[il - 3] + bytes[il - 2])) * (1.0 / 3.0);
+                    var dr = Math.Abs((bytes[ir] + bytes[ir + 1] + bytes[ir + 2]) - (bytes[ir - 4] + bytes[ir - 3] + bytes[ir - 2])) * (1.0 / 3.0);
+                    baseVal = 0.5 * (dl + dr);
+                }
+
+                vPromRow += bestPk - baseVal;
+            }
+
+            vertPromPrefix[y + 1] = vertPromPrefix[y] + (vPromRow / (RitualGridDetection.Columns + 1.0));
+        }
+        for (var y = h - 2; y <= h; y++)
+            vertPromPrefix[y] = vertPromPrefix[h - 2];
+
+        var hMarginD1 = Math.Clamp((int)Math.Round(bestCell * 0.07), 3, 9);
+        var hMarginD2 = Math.Clamp((int)Math.Round(bestCell * 0.13), 5, 14);
+        var rowHorizPeak = new double[h];
+        var rowUpBase = new double[h];
+        var rowDownBase = new double[h];
+        for (var y = 4; y < h - 4; y++)
+        {
+            var pk = rowHorizEdge[y];
+            if (rowHorizEdge[y - 1] > pk) pk = rowHorizEdge[y - 1];
+            if (rowHorizEdge[y + 1] > pk) pk = rowHorizEdge[y + 1];
+            rowHorizPeak[y] = pk;
+
+            rowUpBase[y] = Math.Min(rowHorizEdge[Math.Max(2, y - hMarginD1)], rowHorizEdge[Math.Max(2, y - hMarginD2)]);
+            rowDownBase[y] = Math.Min(rowHorizEdge[Math.Min(h - 3, y + hMarginD1)], rowHorizEdge[Math.Min(h - 3, y + hMarginD2)]);
+        }
+
+        double AvgVertProm(double yStartF, double yEndF)
+        {
+            var a = Math.Clamp((int)Math.Round(yStartF), 2, h - 4);
+            var b = Math.Clamp((int)Math.Round(yEndF), a + 1, h - 3);
+            return (vertPromPrefix[b] - vertPromPrefix[a]) / (b - a);
+        }
+
+        var ySearchStart = Math.Max(6, (int)Math.Round(h * 0.14));
+        var ySearchEnd = Math.Min(h - gridHeightPx - 6, (int)Math.Round(h * 0.46));
+        var bestYScore = double.NegativeInfinity;
+        var bestY = -1;
+
+        for (var y0 = ySearchStart; y0 <= ySearchEnd; y0++)
+        {
+            var ly0 = y0;
+            var ly10 = Math.Clamp((int)Math.Round(y0 + RitualGridDetection.Rows * bestCell), 4, h - 5);
+            var hPromSum = (rowHorizPeak[ly0] - rowDownBase[ly0]) + (rowHorizPeak[ly10] - rowUpBase[ly10]);
+            for (var r = 1; r < RitualGridDetection.Rows; r++)
+            {
+                var ly = Math.Clamp((int)Math.Round(y0 + r * bestCell), 4, h - 5);
+                hPromSum += rowHorizPeak[ly] - 0.5 * (rowUpBase[ly] + rowDownBase[ly]);
+            }
+
+            var vRow0 = AvgVertProm(y0 + 0.15 * bestCell, y0 + 0.85 * bestCell);
+            var vRow9 = AvgVertProm(y0 + 9.15 * bestCell, y0 + 9.85 * bestCell);
+            var vAbove = AvgVertProm(y0 - 0.85 * bestCell, y0 - 0.15 * bestCell);
+            var vBelow = AvgVertProm(y0 + 10.15 * bestCell, y0 + 10.85 * bestCell);
+
+            // Require actual 13-column vertical grid structure inside the grid interior so flat non-grid banners cannot win
+            var vInterior = AvgVertProm(y0 + 0.20 * bestCell, y0 + 9.80 * bestCell);
+            if (vInterior < 1.2)
+                continue;
+
+            var score = (hPromSum / 11.0) + 2.2 * (vRow0 + vRow9) - 2.8 * (Math.Max(0, vAbove) + Math.Max(0, vBelow));
+            if (score > bestYScore)
+            {
+                bestYScore = score;
+                bestY = y0;
             }
         }
 
@@ -287,39 +405,6 @@ public static class RitualGridDetector
             RerollButtonBoundsPx: rerollBounds);
     }
 
-    private static bool HasCandleFlameIntrusionInBottomRightCell(
-        byte[] bytes,
-        int stride,
-        int w,
-        int h,
-        int gridX,
-        int gridY,
-        double cell)
-    {
-        var x0 = Math.Clamp((int)Math.Round(gridX + 10.6 * cell), 0, w - 2);
-        var x1 = Math.Clamp((int)Math.Round(gridX + 11.9 * cell), x0 + 1, w);
-        var y0 = Math.Clamp((int)Math.Round(gridY + 9.2 * cell), 0, h - 2);
-        var y1 = Math.Clamp((int)Math.Round(gridY + 9.9 * cell), y0 + 1, h);
-
-        var warmFlame = 0;
-        var total = 0;
-        for (var y = y0; y < y1; y += 2)
-        {
-            var rowOff = y * stride;
-            for (var x = x0; x < x1; x += 2)
-            {
-                var idx = rowOff + x * 4;
-                var b = bytes[idx];
-                var r = bytes[idx + 2];
-                total++;
-                if (r > 90 && r > b * 1.6)
-                    warmFlame++;
-            }
-        }
-
-        return total > 0 && (double)warmFlame / total > 0.08;
-    }
-
     private static bool LooksLikeTwelveRowStashInsteadOfFavours(
         byte[] bytes,
         int stride,
@@ -329,12 +414,7 @@ public static class RitualGridDetector
         int gridY,
         double cell)
     {
-        var belowY0 = (int)Math.Round(gridY + 10.15 * cell);
-        var belowY1 = (int)Math.Round(gridY + 11.80 * cell);
-        if (belowY1 >= h - 4 || belowY0 >= belowY1)
-            return false;
-
-        // Check if 13 vertical grid lines continue strongly below row 9 AND there are NO warm Ritual candles at bottom-left/bottom-right
+        // Check for warm Ritual candles at bottom-left/bottom-right first
         var candleWarm = 0;
         var candleTotal = 0;
         foreach (var cxCenter in new[] { gridX - 0.15 * cell, gridX + 12.15 * cell })
@@ -351,26 +431,45 @@ public static class RitualGridDetector
                 {
                     var idx = rowOff + x * 4;
                     candleTotal++;
-                    if (bytes[idx + 2] > 110 && bytes[idx + 1] > 45 && bytes[idx + 2] > bytes[idx] * 1.7)
+                    if (bytes[idx + 2] > 105 && bytes[idx + 1] > 40 && bytes[idx + 2] > bytes[idx] * 1.65)
                         candleWarm++;
                 }
             }
         }
 
-        if (candleTotal > 0 && (double)candleWarm / candleTotal >= 0.03)
+        if (candleTotal > 0 && (double)candleWarm / candleTotal >= 0.025)
             return false; // True Ritual candles present!
 
-        // Otherwise check if 12-col vertical grid lines persist strongly in rows 10..11 (e.g. Gamble vendor / Stash)
+        // A 12x12 Stash / Gamble grid aligned at row 0, row 1, or row 2 will have 12-col vertical grid lines continuing
+        // EITHER below row 9 ([+10.18..+11.80 cell]) OR above row 0 ([-1.80..-0.18 cell])!
+        return HasTwelveColumnGridBand(bytes, stride, w, h, gridX, cell, (int)Math.Round(gridY + 10.18 * cell), (int)Math.Round(gridY + 10.95 * cell)) ||
+               HasTwelveColumnGridBand(bytes, stride, w, h, gridX, cell, (int)Math.Round(gridY - 0.95 * cell), (int)Math.Round(gridY - 0.18 * cell));
+    }
+
+    private static bool HasTwelveColumnGridBand(
+        byte[] bytes,
+        int stride,
+        int w,
+        int h,
+        int gridX,
+        double cell,
+        int bandY0,
+        int bandY1)
+    {
+        if (bandY0 < 4 || bandY1 >= h - 4 || bandY1 <= bandY0 + 8)
+            return false;
+
         var lineSum = 0.0;
-        var midSum = 0.0;
+        var marginSum = 0.0;
+        var off = Math.Clamp((int)Math.Round(cell * 0.09), 3, 9);
         for (var k = 0; k <= RitualGridDetection.Columns; k++)
         {
-            var lx = Math.Clamp((int)Math.Round(gridX + k * cell), 2, w - 3);
+            var lx = Math.Clamp((int)Math.Round(gridX + k * cell), 4, w - 5);
             var best = 0.0;
             for (var dx = -1; dx <= 1; dx++)
             {
                 var s = 0.0;
-                for (var y = belowY0; y < belowY1; y += 2)
+                for (var y = bandY0; y < bandY1; y += 2)
                 {
                     var i = y * stride + (lx + dx) * 4;
                     var g1 = (bytes[i] + bytes[i + 1] + bytes[i + 2]) * (1.0 / 3.0);
@@ -380,24 +479,21 @@ public static class RitualGridDetector
                 if (s > best) best = s;
             }
             lineSum += best;
-        }
 
-        for (var k = 0; k < RitualGridDetection.Columns; k++)
-        {
-            var mx = Math.Clamp((int)Math.Round(gridX + (k + 0.5) * cell), 2, w - 3);
-            var s = 0.0;
-            for (var y = belowY0; y < belowY1; y += 2)
+            var mx = k == RitualGridDetection.Columns ? Math.Max(3, lx - off) : Math.Min(w - 4, lx + off);
+            var ms = 0.0;
+            for (var y = bandY0; y < bandY1; y += 2)
             {
                 var i = y * stride + mx * 4;
                 var g1 = (bytes[i] + bytes[i + 1] + bytes[i + 2]) * (1.0 / 3.0);
                 var g0 = (bytes[i - 4] + bytes[i - 3] + bytes[i - 2]) * (1.0 / 3.0);
-                s += Math.Abs(g1 - g0);
+                ms += Math.Abs(g1 - g0);
             }
-            midSum += s;
+            marginSum += ms;
         }
 
-        var snrBelow = (lineSum / 13.0) / Math.Max(1.0, midSum / 12.0);
-        return snrBelow >= 2.2;
+        var snrBand = (lineSum / 13.0) / Math.Max(1.0, marginSum / 13.0);
+        return snrBand >= 1.95;
     }
 
     public static ItemSlotFootprint GetItemFootprintBounds(ParsedPoe2Item item)

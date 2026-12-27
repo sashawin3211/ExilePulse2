@@ -216,7 +216,7 @@ public partial class App : System.Windows.Application
             if (copyRes.InGame && !copyRes.CopiedFresh)
             {
                 // 1. Check for open Ritual Favours 12x10 grid first (e.g. pressing Ctrl+D right after clicking Reroll or on empty Favours cells)
-                if (await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: false))
+                if (await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: true))
                     return;
 
                 // 2. Fallback to WinRT screen OCR for non-copyable PoE 2 panels like Expedition "Runeshape Combinations"
@@ -239,6 +239,16 @@ public partial class App : System.Windows.Application
                 };
                 await _overlayWindow.ShowItemNearCursorAsync(notCopied, forcePinned, cursorPx);
                 return;
+            }
+
+            // If Ritual Favours is open and the Ritual HUD isn't shown yet, pressing quick Ctrl+D anywhere inside Favours
+            // (even while hovering an item!) scans the entire 12x10 Ritual grid first; once the Ritual HUD is visible,
+            // pressing Ctrl+D on any specific item opens the detailed single-item Trade2 overlay (e.g. for Rares).
+            if (copyRes.InGame && !forcePinned && !_ritualScanner.IsHudVisible &&
+                _ritualScanner.IsForegroundRitualVisibleAtCursor(cursorPx))
+            {
+                if (await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: true))
+                    return;
             }
 
             if (string.IsNullOrWhiteSpace(copyRes.Text))
