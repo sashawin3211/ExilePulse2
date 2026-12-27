@@ -228,6 +228,7 @@ public sealed class NativeOverlayHooks : IDisposable
     private volatile bool _physicalRAltDown;
     private volatile bool _physicalLShiftDown;
     private volatile bool _physicalRShiftDown;
+    private volatile int _injectedCtrlDepth;
 
     public Func<bool> AllowCtrlDOutsideGame { get; set; } = () => false;
     public Func<bool> IsOverlayOpen { get; set; } = () => false;
@@ -549,6 +550,7 @@ public sealed class NativeOverlayHooks : IDisposable
         {
             if (plan.InjectCtrlDown)
             {
+                Interlocked.Increment(ref _injectedCtrlDepth);
                 _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: false)], Marshal.SizeOf<INPUT>());
                 injectedCtrlDown = true;
                 await Task.Delay(10);
@@ -562,8 +564,11 @@ public sealed class NativeOverlayHooks : IDisposable
         }
         finally
         {
-            if (injectedCtrlDown && plan.InjectCtrlUp)
+            if (injectedCtrlDown)
+            {
                 _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
+                Interlocked.Decrement(ref _injectedCtrlDepth);
+            }
         }
 
         var sw = Stopwatch.StartNew();
@@ -724,12 +729,23 @@ public sealed class NativeOverlayHooks : IDisposable
                 await Task.Delay(22, ct);
             }
 
+            ReconcileModifierStatesFromOs();
+            var plan = ClipboardCopyPlan.Create(
+                physicalCtrlHeld: IsCtrlPhysicallyHeld(),
+                physicalAltHeld: false,
+                physicalShiftHeld: false);
+
             var seqBefore = GetClipboardSequenceNumber();
-            // Always assert VK_LCONTROL down right before VK_C so releasing physical Ctrl mid-sweep can NEVER emit a bare 'C' (Character panel)!
+            var injectedCtrlDown = false;
             try
             {
-                _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: false)], Marshal.SizeOf<INPUT>());
-                await Task.Delay(6, ct);
+                if (plan.InjectCtrlDown)
+                {
+                    Interlocked.Increment(ref _injectedCtrlDepth);
+                    _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: false)], Marshal.SizeOf<INPUT>());
+                    injectedCtrlDown = true;
+                    await Task.Delay(6, ct);
+                }
 
                 _ = SendInput(1, [MakeKeyInput(VK_C, keyUp: false)], Marshal.SizeOf<INPUT>());
                 await Task.Delay(12, ct);
@@ -737,9 +753,13 @@ public sealed class NativeOverlayHooks : IDisposable
             }
             finally
             {
-                ReconcileModifierStatesFromOs();
-                if (!IsCtrlPhysicallyHeld())
+                // Always pair injected VK_LCONTROL keyDown 1:1 with keyUp — NEVER gate on GetAsyncKeyState,
+                // because our own injected keyDown sets GetAsyncKeyState(VK_LCONTROL) = 0x8000!
+                if (injectedCtrlDown)
+                {
                     _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
+                    Interlocked.Decrement(ref _injectedCtrlDepth);
+                }
             }
 
             var sw = Stopwatch.StartNew();
@@ -805,20 +825,35 @@ public sealed class NativeOverlayHooks : IDisposable
         (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 ||
         (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
 
+    public void ReleaseStuckInjectedModifiersAndResetGuard()
+    {
+        _repeatGuard.Reset();
+        ReconcileModifierStatesFromOs();
+
+        // If physical Ctrl is NOT held according to WH_KEYBOARD_LL, ensure no orphaned injected VK_LCONTROL remains down in Windows
+        if (!_physicalLCtrlDown && !_physicalRCtrlDown &&
+            ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0))
+        {
+            _ = SendInput(1, [MakeKeyInput(VK_LCONTROL, keyUp: true)], Marshal.SizeOf<INPUT>());
+        }
+    }
+
     private void ReconcileModifierStatesFromOs()
     {
-        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0)
+        // Only ever clear stale true -> false flags when the OS reports the key is up.
+        // NEVER promote false -> true from GetAsyncKeyState, because GetAsyncKeyState also reports SendInput-injected keys!
+        if (_injectedCtrlDepth <= 0)
         {
-            _physicalLCtrlDown = false;
-            _physicalRCtrlDown = false;
-        }
-        else
-        {
-            if ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0) _physicalLCtrlDown = true;
-            else _physicalLCtrlDown = false;
-
-            if ((GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0) _physicalRCtrlDown = true;
-            else _physicalRCtrlDown = false;
+            if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0)
+            {
+                _physicalLCtrlDown = false;
+                _physicalRCtrlDown = false;
+            }
+            else
+            {
+                if ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) == 0) _physicalLCtrlDown = false;
+                if ((GetAsyncKeyState(VK_RCONTROL) & 0x8000) == 0) _physicalRCtrlDown = false;
+            }
         }
 
         if ((GetAsyncKeyState(VK_MENU) & 0x8000) == 0)
@@ -828,11 +863,8 @@ public sealed class NativeOverlayHooks : IDisposable
         }
         else
         {
-            if ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0) _physicalLAltDown = true;
-            else _physicalLAltDown = false;
-
-            if ((GetAsyncKeyState(VK_RMENU) & 0x8000) != 0) _physicalRAltDown = true;
-            else _physicalRAltDown = false;
+            if ((GetAsyncKeyState(VK_LMENU) & 0x8000) == 0) _physicalLAltDown = false;
+            if ((GetAsyncKeyState(VK_RMENU) & 0x8000) == 0) _physicalRAltDown = false;
         }
 
         if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0)
@@ -842,11 +874,8 @@ public sealed class NativeOverlayHooks : IDisposable
         }
         else
         {
-            if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0) _physicalLShiftDown = true;
-            else _physicalLShiftDown = false;
-
-            if ((GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0) _physicalRShiftDown = true;
-            else _physicalRShiftDown = false;
+            if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) == 0) _physicalLShiftDown = false;
+            if ((GetAsyncKeyState(VK_RSHIFT) & 0x8000) == 0) _physicalRShiftDown = false;
         }
     }
 
@@ -877,14 +906,23 @@ public sealed class NativeOverlayHooks : IDisposable
     }
 
     public bool IsCtrlPhysicallyHeld() =>
-        (_physicalLCtrlDown || _physicalRCtrlDown || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) &&
-        ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
+        (_physicalLCtrlDown || _physicalRCtrlDown) &&
+        (_injectedCtrlDepth > 0 ||
+         (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
 
     public bool IsAltPhysicallyHeld() =>
-        _physicalLAltDown || _physicalRAltDown || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+        (_physicalLAltDown || _physicalRAltDown) &&
+        ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0);
 
     public bool IsShiftPhysicallyHeld() =>
-        _physicalLShiftDown || _physicalRShiftDown || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        (_physicalLShiftDown || _physicalRShiftDown) &&
+        ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 ||
+         (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
 
     public async Task SendChatCommandToGameAsync(string command)
     {

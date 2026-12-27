@@ -215,6 +215,7 @@ public sealed class RitualScannerService
         finally
         {
             _isSweepRunning = false;
+            _hooks.ReleaseStuckInjectedModifiersAndResetGuard();
         }
     }
 

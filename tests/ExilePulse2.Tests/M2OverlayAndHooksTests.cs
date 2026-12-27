@@ -659,6 +659,9 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.Contains("HotkeyRepeatGuard", hooksCs, StringComparison.Ordinal);
         Assert.Contains("ClipboardCopyPlan.Create", hooksCs, StringComparison.Ordinal);
         Assert.Contains("IsCtrlPhysicallyHeld()", hooksCs, StringComparison.Ordinal);
+        Assert.Contains("ReleaseStuckInjectedModifiersAndResetGuard", hooksCs, StringComparison.Ordinal);
+        // Never allow ReconcileModifierStatesFromOs() to promote _physicalLCtrlDown = true from GetAsyncKeyState (which sees SendInput-injected Ctrl!)
+        Assert.DoesNotContain("GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0) _physicalLCtrlDown = true", hooksCs, StringComparison.Ordinal);
     }
 
     [Fact]
