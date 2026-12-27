@@ -101,8 +101,19 @@ public sealed class RitualScannerService
 
         try
         {
-            // When triggered while cursor hovers an item inside Favours, a large item tooltip can occlude neighbouring cells.
-            // Park cursor at safe left margin for ~2 frames first so PoE 2 hides any hovered item tooltip cleanly.
+            // First check in-memory (0ms, zero cursor movement!) whether a Ritual Favours 12x10 grid is actually on screen.
+            // This prevents parking/moving the cursor when the user presses Ctrl+D on Expedition Runeshape Combinations or other panels!
+            RitualGridDetection detection;
+            using (var initialBmp = CaptureRegion(clientScreenPx))
+            {
+                detection = RitualGridDetector.Detect(initialBmp);
+            }
+
+            if (!detection.IsPresent)
+                return false;
+
+            // Ritual Favours IS open: if cursor might be hovering an item inside Favours, park cursor at safe left margin
+            // for ~2 frames and re-capture so any large item tooltip occluding neighbouring cells disappears cleanly.
             if (parkCursorToClearTooltip)
             {
                 var safeX = clientScreenPx.Left + 14;
@@ -110,19 +121,11 @@ public sealed class RitualScannerService
                 NativeOverlayHooks.SetCursorScreenPosition(safeX, safeY);
                 movedToPark = true;
                 await Task.Delay(45, ct);
-            }
 
-            RitualGridDetection detection;
-            using (var clientBmp = CaptureRegion(clientScreenPx))
-            {
-                detection = RitualGridDetector.Detect(clientBmp);
-            }
-
-            if (!detection.IsPresent)
-            {
-                if (movedToPark)
-                    NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
-                return false;
+                using var cleanBmp = CaptureRegion(clientScreenPx);
+                var cleanDet = RitualGridDetector.Detect(cleanBmp);
+                if (cleanDet.IsPresent)
+                    detection = cleanDet;
             }
 
             _hudWindow.DismissHud();
@@ -200,6 +203,13 @@ public sealed class RitualScannerService
                     ApplyLocalDatabasePrice(badge, parsed);
                     scannedSlots.Add((badge, fp, rawText));
                 }
+            }
+
+            if (scannedSlots.Count == 0)
+            {
+                if (movedToPark)
+                    NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
+                return false;
             }
 
             RestoreCursorWithoutTooltipOcclusion(origCursor, clientScreenPx, detection);

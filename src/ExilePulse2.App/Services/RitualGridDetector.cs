@@ -98,11 +98,12 @@ public static class RitualGridDetector
             clientBitmap.UnlockBits(bmpData);
         }
 
-        // PoE 2 centers a 2.4:1 viewport on super-ultrawide (32:9) monitors; Favours sits strictly in the left half of that active frame
-        // (right edge of the 12x10 grid sits ~28px @ 1440p to the left of the horizontal centerline so Favours and Inventory never overlap).
+        // PoE 2 centers a 2.4:1 viewport on super-ultrawide (32:9) monitors; Favours is right-anchored near the centerline of that active frame
+        // (unlike flush-left panels such as Expedition "Runeshape Combinations" at x ~ 1..2% W!).
         var activeW = Math.Min(w, (int)Math.Round(h * MaxActiveAspectRatio));
         var activeLeft = (w - activeW) / 2;
-        var xMin = Math.Max(6, activeLeft);
+        var minLeftRatio = (double)w / h < 1.55 ? 0.04 : 0.10;
+        var xMin = Math.Max(6, activeLeft + (int)Math.Round(activeW * minLeftRatio));
         var maxRightRatio = (double)w / h < 1.70 ? 0.56 : 0.506;
         var xMax = Math.Min(w - 8, activeLeft + (int)Math.Round(activeW * maxRightRatio));
 
@@ -365,8 +366,17 @@ public static class RitualGridDetector
             bestX += cellInt;
         }
 
-        // 4. Reject 12x12 Hideout Stash tabs: below Row 9 of a true 12x10 Favours window sits the Tribute bar + candles,
-        // NOT two more rows of 12-column grid lines, AND a true Favours window has warm candle glow near its bottom corners.
+        // 4. Reject non-Ritual panels (Expedition bright parchment "Runeshape Combinations", 12x12 Hideout Stash, Vendor/Gamble grids):
+        //    - True Ritual Favours has a dark obsidian Tribute header bar above Row 0 and a dark preview bar below Row 9 (never bright cream parchment!),
+        //    - Grid interior sits on dark obsidian/navy/crimson/bronze slot grounds (never >45% washed beige parchment where min(R,G,B) > 85),
+        //    - Right edge of Favours sits near the centerline (>= 42% of activeW on >= 16:10 displays),
+        //    - Does not continue as a 12x12 Stash grid above Row 0 or below Row 9.
+        if ((double)w / h >= 1.55 && bestX + gridWidthPx < activeLeft + (int)Math.Round(activeW * 0.42))
+            return RitualGridDetection.Empty;
+
+        if (!HasDarkRitualHeaderAndFooterBars(bytes, stride, w, h, bestX, bestY, bestCell))
+            return RitualGridDetection.Empty;
+
         if (LooksLikeTwelveRowStashInsteadOfFavours(bytes, stride, w, h, bestX, bestY, bestCell))
             return RitualGridDetection.Empty;
 
@@ -483,6 +493,64 @@ public static class RitualGridDetector
         }
 
         return promSum / (RitualGridDetection.Rows + 1.0);
+    }
+
+    private static bool HasDarkRitualHeaderAndFooterBars(
+        byte[] bytes,
+        int stride,
+        int w,
+        int h,
+        int gridX,
+        int gridY,
+        double cell)
+    {
+        // 1. Tribute bar above Row 0 ([+2.5..+9.5 cell] x [-1.10..-0.35 cell]) must be dark obsidian, NOT bright cream parchment!
+        var hx0 = Math.Clamp((int)Math.Round(gridX + 2.5 * cell), 2, w - 4);
+        var hx1 = Math.Clamp((int)Math.Round(gridX + 9.5 * cell), hx0 + 2, w - 2);
+        var hy0 = Math.Clamp((int)Math.Round(gridY - 1.10 * cell), 2, h - 4);
+        var hy1 = Math.Clamp((int)Math.Round(gridY - 0.35 * cell), hy0 + 2, h - 2);
+
+        double hLumSum = 0;
+        var hCount = 0;
+        for (var y = hy0; y < hy1; y += 2)
+        {
+            var rowOff = y * stride;
+            for (var x = hx0; x < hx1; x += 4)
+            {
+                var idx = rowOff + x * 4;
+                hLumSum += (bytes[idx] + bytes[idx + 1] + bytes[idx + 2]) * (1.0 / 3.0);
+                hCount++;
+            }
+        }
+        if (hCount > 0 && hLumSum / hCount > 78.0)
+            return false;
+
+        // 2. Grid interior must not be predominantly washed light parchment (min(R,G,B) > 85 across > 45% of the entire 12x10 area)
+        var gx0 = Math.Clamp(gridX + 4, 2, w - 4);
+        var gx1 = Math.Clamp((int)Math.Round(gridX + RitualGridDetection.Columns * cell) - 4, gx0 + 2, w - 2);
+        var gy0 = Math.Clamp(gridY + 4, 2, h - 4);
+        var gy1 = Math.Clamp((int)Math.Round(gridY + RitualGridDetection.Rows * cell) - 4, gy0 + 2, h - 2);
+        var step = Math.Max(3, (int)Math.Round(cell * 0.12));
+
+        var parchmentLight = 0;
+        var gridTotal = 0;
+        for (var y = gy0; y < gy1; y += step)
+        {
+            var rowOff = y * stride;
+            for (var x = gx0; x < gx1; x += step)
+            {
+                var idx = rowOff + x * 4;
+                var b = bytes[idx];
+                var g = bytes[idx + 1];
+                var r = bytes[idx + 2];
+                var minCh = b < g ? (b < r ? b : r) : (g < r ? g : r);
+                gridTotal++;
+                if (minCh > 85)
+                    parchmentLight++;
+            }
+        }
+
+        return gridTotal == 0 || (double)parchmentLight / gridTotal <= 0.45;
     }
 
     private static bool LooksLikeTwelveRowStashInsteadOfFavours(
