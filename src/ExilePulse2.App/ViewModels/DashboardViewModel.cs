@@ -571,8 +571,8 @@ public sealed class DashboardViewModel : ObservableBase
                 HasUpdateAvailable = true;
                 _latestDownloadUrl = res.DownloadUrl;
                 UpdateBannerText = res.LatestTag;
-                var mb = res.AssetSizeBytes > 0 ? $" ({res.AssetSizeBytes / (1024.0 * 1024.0):0.1} МБ)" : string.Empty;
-                UpdateStatusText = $"Доступна новая версия {res.LatestTag}{mb}";
+                var sizeText = FormatAssetSize(res.AssetSizeBytes);
+                UpdateStatusText = $"Доступна новая версия {res.LatestTag}{sizeText}";
             }
             else
             {
@@ -588,6 +588,17 @@ public sealed class DashboardViewModel : ObservableBase
         {
             IsUpdateBusy = false;
         }
+    }
+
+    public static string FormatAssetSize(long bytes)
+    {
+        if (bytes <= 0)
+            return string.Empty;
+
+        if (bytes < 1024 * 1024)
+            return $" ({Math.Max(1.0, bytes / 1024.0):0} КБ)";
+
+        return $" ({bytes / (1024.0 * 1024.0):0.#} МБ)";
     }
 
     public async Task DownloadAndInstallUpdateAsync()

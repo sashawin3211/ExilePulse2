@@ -101,12 +101,17 @@ public sealed class GitHubUpdateService
     public async Task<UpdateCheckResult> CheckForUpdateAsync(
         string repoSlug,
         Version? currentVersion = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? installBaseDir = null)
     {
         var cur = currentVersion != null
             ? new Version(Math.Max(0, currentVersion.Major), Math.Max(0, currentVersion.Minor), currentVersion.Build >= 0 ? currentVersion.Build : 0)
             : GetCurrentVersion();
         var curText = $"{cur.Major}.{cur.Minor}.{cur.Build}";
+        var baseDir = string.IsNullOrWhiteSpace(installBaseDir) ? AppContext.BaseDirectory : installBaseDir;
+        var isNet10Runtime = Environment.Version.Major == 10;
+        var hasLocalSelfContainedRuntime = isNet10Runtime && File.Exists(Path.Combine(baseDir, "coreclr.dll"));
+        var hasGlobalNet10Runtime = isNet10Runtime && !hasLocalSelfContainedRuntime && File.Exists(Path.Combine(baseDir, "ExilePulse2.runtimeconfig.json"));
 
         var slug = (repoSlug ?? string.Empty).Trim().Trim('/');
         if (!RepoSlugRegex.IsMatch(slug))
@@ -184,8 +189,23 @@ public sealed class GitHubUpdateService
                         continue;
 
                     var score = 1;
-                    if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase)) score += 4;
-                    if (name.Contains("ExilePulse", StringComparison.OrdinalIgnoreCase)) score += 2;
+                    if (string.Equals(name, "delta-patch-net10.zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!hasLocalSelfContainedRuntime)
+                            continue;
+                        score = 12;
+                    }
+                    else if (string.Equals(name, "fxdep-patch-net10.zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!hasGlobalNet10Runtime)
+                            continue;
+                        score = 12;
+                    }
+                    else
+                    {
+                        if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase)) score += 4;
+                        if (name.Contains("ExilePulse", StringComparison.OrdinalIgnoreCase)) score += 2;
+                    }
 
                     if (score > bestScore)
                     {

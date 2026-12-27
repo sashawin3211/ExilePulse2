@@ -814,6 +814,49 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         var ps = GitHubUpdateService.BuildUpdaterPowerShellScript(1234, @"C:\Temp\upd", @"C:\Temp\upd\app", @"C:\Games\ExilePulse2");
         Assert.Contains("$_.Name -ieq 'data'", ps, StringComparison.Ordinal);
         Assert.Contains("ExilePulse2.exe", ps, StringComparison.Ordinal);
+
+        // Verify FormatAssetSize never prints "801 МБ" for 80.06 MB (83,945,447 bytes) and formats KB cleanly for <1 MB delta patches!
+        Assert.DoesNotContain("801", DashboardViewModel.FormatAssetSize(83_945_447L), StringComparison.Ordinal);
+        Assert.Contains("80", DashboardViewModel.FormatAssetSize(83_945_447L), StringComparison.Ordinal);
+        Assert.Contains("КБ", DashboardViewModel.FormatAssetSize(420 * 1024L), StringComparison.Ordinal);
+
+        // Verify delta-patch-net10.zip (~400 KB) is preferred automatically when coreclr.dll is already present locally,
+        // and full ExilePulse2-win-x64.zip is chosen for clean installs!
+        var deltaHandler = new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """
+                {
+                  "tag_name": "v1.3.0",
+                  "html_url": "https://github.com/sashawin3211/ExilePulse2/releases/tag/v1.3.0",
+                  "body": "Delta update test",
+                  "assets": [
+                    {
+                      "name": "ExilePulse2-win-x64.zip",
+                      "size": 72000000,
+                      "browser_download_url": "https://github.com/sashawin3211/ExilePulse2/releases/download/v1.3.0/ExilePulse2-win-x64.zip"
+                    },
+                    {
+                      "name": "delta-patch-net10.zip",
+                      "size": 430000,
+                      "browser_download_url": "https://github.com/sashawin3211/ExilePulse2/releases/download/v1.3.0/delta-patch-net10.zip"
+                    }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+        });
+        using var deltaHttp = new HttpClient(deltaHandler);
+        var deltaSvc = new GitHubUpdateService(deltaHttp);
+
+        var emptyInstallDir = NewTempDir();
+        var cleanRes = await deltaSvc.CheckForUpdateAsync("sashawin3211/ExilePulse2", new Version(1, 2, 0), installBaseDir: emptyInstallDir);
+        Assert.Equal("ExilePulse2-win-x64.zip", cleanRes.AssetName);
+
+        var scInstallDir = NewTempDir();
+        File.WriteAllText(Path.Combine(scInstallDir, "coreclr.dll"), "stub");
+        var scRes = await deltaSvc.CheckForUpdateAsync("sashawin3211/ExilePulse2", new Version(1, 2, 0), installBaseDir: scInstallDir);
+        Assert.Equal("delta-patch-net10.zip", scRes.AssetName);
+        Assert.Equal(430000L, scRes.AssetSizeBytes);
     }
 
     [Fact]
