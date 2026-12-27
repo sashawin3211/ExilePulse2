@@ -1232,12 +1232,14 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         using (var deferredCol0 = RenderSyntheticRitualOrStashFrame(2560, 1440, 410, 356, 70.18, rows: 10, withCandles: true))
         {
             using (var gd = System.Drawing.Graphics.FromImage(deferredCol0))
+            using (var bronzeDeferGround = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(46, 35, 14)))
             using (var goldDeferFrame = new System.Drawing.Pen(System.Drawing.Color.FromArgb(235, 185, 65), 3f))
             using (var woodRightOuter = new System.Drawing.Pen(System.Drawing.Color.FromArgb(95, 72, 48), 2f))
             {
                 for (var r = 0; r < 10; r++)
                 {
                     var sy = (int)Math.Round(356 + r * 70.18);
+                    gd.FillRectangle(bronzeDeferGround, 410 + 4, sy + 4, 62, 62);
                     gd.DrawRectangle(goldDeferFrame, 410 + 5, sy + 5, 60, 60);
                 }
                 // Straight vertical wooden outer frame right at +13*cell (x=1322) that previously lured x0 from 410 -> 480!
