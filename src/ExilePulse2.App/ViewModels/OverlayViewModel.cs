@@ -13,7 +13,7 @@ using WpfPoint = System.Windows.Point;
 
 namespace ExilePulse2.App.ViewModels;
 
-public sealed record DivineConversionRowVm(string DivLabel, string ExaltLabel);
+public sealed record DivineConversionRowVm(string DivLabel, string ExaltLabel, string ChaosLabel);
 
 public sealed record CurrencyOptionVm(string? Value, string Label);
 
@@ -921,7 +921,7 @@ public sealed class OverlayViewModel : ObservableBase
     public double UiScale => Math.Clamp(_config.UiScale, 1.0, 2.5);
     public string LeagueTitle => string.IsNullOrWhiteSpace(_config.League) ? "Exiled Exchange 2" : _config.League;
 
-    private string _divineRateText = "⇄ 250 ex";
+    private string _divineRateText = "⇄ 250 ex · 18 c";
     public string DivineRateText
     {
         get => _divineRateText;
@@ -932,6 +932,13 @@ public sealed class OverlayViewModel : ObservableBase
         }
     }
     public string DivineRateNumberText => DivineRateText.Replace("⇄", string.Empty).Trim();
+
+    private string _chaosToExaltText = "1 c ≈ 13.9 ex";
+    public string ChaosToExaltText
+    {
+        get => _chaosToExaltText;
+        set => SetProperty(ref _chaosToExaltText, value);
+    }
 
     private string _title = "ExilePulse 2";
     public string Title { get => _title; set => SetProperty(ref _title, value); }
@@ -2460,15 +2467,39 @@ public sealed class OverlayViewModel : ObservableBase
     private void RefreshDivineRatePopover()
     {
         var exPerDiv = Math.Max(1.0, _ninja.Snapshot.ExaltedPerDivine);
-        var rounded = (int)Math.Round(exPerDiv);
-        DivineRateText = $"⇄ {rounded} ex";
+        var chaosPerDiv = _ninja.Snapshot.ChaosPerDivine > 0.01 ? _ninja.Snapshot.ChaosPerDivine : 0.0;
+        var roundedEx = (int)Math.Round(exPerDiv);
+
+        if (chaosPerDiv > 0)
+        {
+            var chaosStr = chaosPerDiv >= 10
+                ? Math.Round(chaosPerDiv).ToString("0", CultureInfo.InvariantCulture)
+                : chaosPerDiv.ToString("0.#", CultureInfo.InvariantCulture);
+            DivineRateText = $"⇄ {roundedEx} ex · {chaosStr} c";
+            var exPerChaos = exPerDiv / chaosPerDiv;
+            ChaosToExaltText = exPerChaos >= 10
+                ? $"1 c ≈ {Math.Round(exPerChaos):0} ex"
+                : $"1 c ≈ {exPerChaos:0.#} ex";
+        }
+        else
+        {
+            DivineRateText = $"⇄ {roundedEx} ex";
+            ChaosToExaltText = string.Empty;
+        }
 
         DivineConversions.Clear();
         for (var i = 1; i <= 9; i++)
         {
+            var frac = i / 10.0;
             var divStr = $"0.{i} div";
-            var exStr = $"⇒ {Math.Round(exPerDiv * i / 10.0)} ex";
-            DivineConversions.Add(new DivineConversionRowVm(divStr, exStr));
+            var exStr = $"⇒ {Math.Round(exPerDiv * frac)} ex";
+            var chVal = chaosPerDiv * frac;
+            var chStr = chaosPerDiv > 0
+                ? (chVal >= 10
+                    ? $"·  {Math.Round(chVal):0} c"
+                    : $"·  {chVal:0.#} c")
+                : string.Empty;
+            DivineConversions.Add(new DivineConversionRowVm(divStr, exStr, chStr));
         }
     }
 

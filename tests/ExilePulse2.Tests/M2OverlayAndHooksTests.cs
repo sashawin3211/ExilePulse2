@@ -2049,4 +2049,37 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Assert.Contains("explicit.stat_586295982", spellIds);
         }
     }
+
+    [Fact]
+    public async Task OverlayVm_DivineRatePopover_IncludesChaosRateAndConversionTable()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        using var http = new HttpClient(new MockTradeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig(), meta, ninja, client, _ => { }, () => { });
+
+        // Seeded services: ExaltedPerDivine = 300, ChaosPerDivine = 20
+        const string itemTxt =
+            """
+            Item Class: Amulets
+            Rarity: Rare
+            Test Torc
+            Amber Amulet
+            --------
+            Item Level: 80
+            """;
+        var item = Poe2ClipboardParser.Parse(itemTxt, meta);
+        await vm.LoadItemAsync(item, forcePinned: false);
+
+        Assert.Equal("300 ex · 20 c", vm.DivineRateNumberText);
+        Assert.Equal("1 c ≈ 15 ex", vm.ChaosToExaltText);
+        Assert.Equal(9, vm.DivineConversions.Count);
+        Assert.Equal("0.1 div", vm.DivineConversions[0].DivLabel);
+        Assert.Equal("⇒ 30 ex", vm.DivineConversions[0].ExaltLabel);
+        Assert.Equal("·  2 c", vm.DivineConversions[0].ChaosLabel);
+        Assert.Equal("0.5 div", vm.DivineConversions[4].DivLabel);
+        Assert.Equal("⇒ 150 ex", vm.DivineConversions[4].ExaltLabel);
+        Assert.Equal("·  10 c", vm.DivineConversions[4].ChaosLabel);
+    }
 }
