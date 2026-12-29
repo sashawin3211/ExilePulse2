@@ -48,6 +48,7 @@ public sealed class NinjaQuoteRowVm
 }
 
 public sealed record CurrencyFilterOptionVm(string? Value, string Label);
+public sealed record StatusFilterOptionVm(string Value, string Label);
 
 public sealed class DashboardViewModel : ObservableBase
 {
@@ -78,7 +79,9 @@ public sealed class DashboardViewModel : ObservableBase
         _onAppShutdownRequested = onAppShutdownRequested;
 
         League = _config.League;
-        ListingStatus = StatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "available";
+        ListingStatus = StatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "securable";
+        _selectedStatusFilterOption = StatusFilterOptions.FirstOrDefault(o =>
+            string.Equals(o.Value, ListingStatus, StringComparison.OrdinalIgnoreCase)) ?? StatusFilterOptions[0];
         MinRollPct = (int)Math.Round(_config.DefaultMinRollRatio * 100);
         CoreCurrency = string.IsNullOrWhiteSpace(_config.CoreCurrency) ? "exalted" : _config.CoreCurrency;
         SelectedDefaultCurrencyOption = DefaultCurrencyOptions.FirstOrDefault(o =>
@@ -131,6 +134,13 @@ public sealed class DashboardViewModel : ObservableBase
 
     public ObservableCollection<string> AvailableLeagues { get; } = new(["Conquerors of Wraeclast", "HC Conquerors of Wraeclast", "Standard", "Hardcore"]);
     public ObservableCollection<string> StatusOptions { get; } = new(["available", "securable", "online", "any"]);
+    public ObservableCollection<StatusFilterOptionVm> StatusFilterOptions { get; } = new(
+    [
+        new StatusFilterOptionVm("securable", "⚡ Instant (только выкуп)"),
+        new StatusFilterOptionVm("available", "Instant + Online"),
+        new StatusFilterOptionVm("online", "Online (в сети)"),
+        new StatusFilterOptionVm("any", "Any / Offline (все лоты)")
+    ]);
     public ObservableCollection<string> CoreCurrencyOptions { get; } = new(["exalted", "chaos"]);
     public ObservableCollection<CurrencyFilterOptionVm> DefaultCurrencyOptions { get; } = new(
     [
@@ -217,11 +227,55 @@ public sealed class DashboardViewModel : ObservableBase
         set { if (SetProperty(ref _league, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
-    private string _listingStatus = "available";
+    private bool _syncingStatusOption;
+    private string _listingStatus = "securable";
     public string ListingStatus
     {
         get => _listingStatus;
-        set { if (SetProperty(ref _listingStatus, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set
+        {
+            if (SetProperty(ref _listingStatus, value))
+            {
+                if (!_syncingStatusOption)
+                {
+                    _syncingStatusOption = true;
+                    var match = StatusFilterOptions.FirstOrDefault(o =>
+                        string.Equals(o.Value, value, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                        SelectedStatusFilterOption = match;
+                    _syncingStatusOption = false;
+                }
+                if (!_isInitializing)
+                    ApplyLiveSettingsToConfig(saveToDisk: true);
+            }
+        }
+    }
+
+    private StatusFilterOptionVm _selectedStatusFilterOption = null!;
+    public StatusFilterOptionVm SelectedStatusFilterOption
+    {
+        get => _selectedStatusFilterOption;
+        set
+        {
+            if (value != null && SetProperty(ref _selectedStatusFilterOption, value) && !_syncingStatusOption)
+            {
+                _syncingStatusOption = true;
+                ListingStatus = value.Value;
+                _syncingStatusOption = false;
+            }
+        }
+    }
+
+    public void SyncListingStatusFromConfig()
+    {
+        var normalized = StatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "securable";
+        _syncingStatusOption = true;
+        SetProperty(ref _listingStatus, normalized, nameof(ListingStatus));
+        var match = StatusFilterOptions.FirstOrDefault(o =>
+            string.Equals(o.Value, normalized, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+            SetProperty(ref _selectedStatusFilterOption, match, nameof(SelectedStatusFilterOption));
+        _syncingStatusOption = false;
     }
 
     private string _coreCurrency = "exalted";

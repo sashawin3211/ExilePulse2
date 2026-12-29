@@ -80,6 +80,11 @@ public partial class App : System.Windows.Application
         _dashboardWindow = new DashboardWindow(_dashboardVm);
         _overlayVm.OpenSettingsRequested += () => Dispatcher.BeginInvoke(() => _dashboardWindow.OpenSettingsTab());
         _overlayVm.ToggleAppleThemeRequested += ToggleAppleTheme;
+        _overlayVm.ListingStatusChanged += () =>
+        {
+            _config.Save(_configPath);
+            Dispatcher.BeginInvoke(() => _dashboardVm.SyncListingStatusFromConfig());
+        };
         _dashboardVm.ToggleAppleThemeRequested += ToggleAppleTheme;
 
         _overlayWindow = new PriceOverlayWindow(_overlayVm);

@@ -11,7 +11,7 @@ namespace ExilePulse2.Core.Services;
 public sealed class TradeSearchOptions
 {
     public string League { get; set; } = "Conquerors of Wraeclast";
-    public string StatusOption { get; set; } = "available";
+    public string StatusOption { get; set; } = "securable";
     public bool CollapseByAccount { get; set; } = true;
     public bool LockBaseType { get; set; }
     public bool UseCategoryFilter { get; set; } = true;
@@ -94,8 +94,8 @@ public sealed class Poe2TradeApiClient
     public string BuildSearchRequestJson(ParsedPoe2Item item, TradeSearchOptions opts)
     {
         var statusOption = string.Equals(opts.StatusOption, "onlineleague", StringComparison.OrdinalIgnoreCase)
-            ? "available"
-            : (string.IsNullOrWhiteSpace(opts.StatusOption) ? "available" : opts.StatusOption);
+            ? "securable"
+            : (string.IsNullOrWhiteSpace(opts.StatusOption) ? "securable" : opts.StatusOption);
 
         var query = new Dictionary<string, object?>
         {

@@ -437,10 +437,10 @@
                             <Grid Margin="14,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="210" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Статус лотов по умолчанию" Foreground="{DynamicResource AppleInkPrimaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
-                                <ComboBox Grid.Column="1" ItemsSource="{Binding StatusOptions}" SelectedItem="{Binding ListingStatus}" Style="{StaticResource AppleComboBox}" />
+                                <TextBlock Grid.Column="0" Text="Тип поиска лотов по умолчанию" Foreground="{DynamicResource AppleInkPrimaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" ItemsSource="{Binding StatusFilterOptions}" SelectedItem="{Binding SelectedStatusFilterOption}" DisplayMemberPath="Label" Style="{StaticResource AppleComboBox}" />
                             </Grid>
                             <Border Height="1" Background="{DynamicResource AppleDividerBrush}" Margin="14,0" />
                             <Grid Margin="14,10">

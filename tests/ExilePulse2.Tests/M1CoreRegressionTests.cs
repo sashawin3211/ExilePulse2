@@ -931,7 +931,7 @@ public sealed class M1CoreRegressionTests : IDisposable
         Assert.False(defaults.AutoHoverPriceBadge);
         Assert.Equal(0.85, defaults.DefaultMinRollRatio);
         Assert.Equal(15, defaults.DerivedTolerancePct);
-        Assert.Equal("available", defaults.ListingStatus);
+        Assert.Equal("securable", defaults.ListingStatus);
 
         var dir = NewTempDir();
         var cfgPath = Path.Combine(dir, "config.json");
@@ -949,10 +949,21 @@ public sealed class M1CoreRegressionTests : IDisposable
 
         var loaded = AppConfig.Load(cfgPath);
         Assert.False(loaded.AutoHoverPriceBadge); // Safety invariant coerced to false!
-        Assert.Equal("available", loaded.ListingStatus);
+        Assert.Equal("securable", loaded.ListingStatus);
         Assert.Equal(2.0, loaded.UiScale);
         Assert.Equal(0.9, loaded.DefaultMinRollRatio);
         Assert.Equal(10, loaded.DerivedTolerancePct);
+
+        // Pre-v2 config with old "available" default migrates once to "securable", while explicit v2 "available" persists
+        File.WriteAllText(cfgPath, """{"ListingStatus": "available"}""");
+        var migrated = AppConfig.Load(cfgPath);
+        Assert.Equal("securable", migrated.ListingStatus);
+        Assert.Equal(2, migrated.ConfigSchemaVersion);
+
+        migrated.ListingStatus = "available";
+        migrated.Save(cfgPath);
+        var explicitAvailable = AppConfig.Load(cfgPath);
+        Assert.Equal("available", explicitAvailable.ListingStatus);
 
         // Clamp upper & lower UiScale bounds
         File.WriteAllText(cfgPath, """{"UiScale": 9.9, "DefaultMinRollRatio": 0.1}""");

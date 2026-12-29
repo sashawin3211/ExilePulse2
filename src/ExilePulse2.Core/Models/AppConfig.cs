@@ -4,8 +4,9 @@ namespace ExilePulse2.Core.Models;
 
 public sealed class AppConfig
 {
+    public int ConfigSchemaVersion { get; set; } = 0;
     public string League { get; set; } = "Conquerors of Wraeclast";
-    public string ListingStatus { get; set; } = "available"; // available | securable | online | any
+    public string ListingStatus { get; set; } = "securable"; // securable (Instant only) | available (Instant+Online) | online | any
     public string? DefaultCurrencyFilter { get; set; } = null; // null | "exalted" | "chaos" | "divine" | "exalted_divine"
     public double DefaultMinRollRatio { get; set; } = 0.85; // 0.50 .. 1.00 (single persisted source of truth)
     public bool CollapseListingsByAccount { get; set; } = true;
@@ -71,10 +72,20 @@ public sealed class AppConfig
                     loaded.AutoHoverPriceBadge = false;
                     if (string.IsNullOrWhiteSpace(loaded.League))
                         loaded.League = "Conquerors of Wraeclast";
-                    if (string.IsNullOrWhiteSpace(loaded.ListingStatus) ||
-                        loaded.ListingStatus.Equals("onlineleague", StringComparison.OrdinalIgnoreCase))
+                    if (loaded.ConfigSchemaVersion < 2)
                     {
-                        loaded.ListingStatus = "available";
+                        if (string.IsNullOrWhiteSpace(loaded.ListingStatus) ||
+                            loaded.ListingStatus.Equals("available", StringComparison.OrdinalIgnoreCase) ||
+                            loaded.ListingStatus.Equals("onlineleague", StringComparison.OrdinalIgnoreCase))
+                        {
+                            loaded.ListingStatus = "securable";
+                        }
+                        loaded.ConfigSchemaVersion = 2;
+                    }
+                    else if (string.IsNullOrWhiteSpace(loaded.ListingStatus) ||
+                             loaded.ListingStatus.Equals("onlineleague", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.ListingStatus = "securable";
                     }
                     if (string.IsNullOrWhiteSpace(loaded.CoreCurrency))
                         loaded.CoreCurrency = "exalted";
@@ -87,13 +98,16 @@ public sealed class AppConfig
             // Fallback to safe defaults if config file is corrupted
         }
 
-        return new AppConfig();
+        return new AppConfig { ConfigSchemaVersion = 2 };
     }
 
     public void Save(string path)
     {
         try
         {
+            if (ConfigSchemaVersion < 2)
+                ConfigSchemaVersion = 2;
+
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);

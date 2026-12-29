@@ -799,6 +799,7 @@ public sealed class OverlayViewModel : ObservableBase
 
     public event Action? OpenSettingsRequested;
     public event Action? ToggleAppleThemeRequested;
+    public event Action? ListingStatusChanged;
 
     public bool IsLightTheme => AppleThemeManager.IsLight;
     public RelayCommand ToggleAppleThemeCommand { get; }
@@ -908,7 +909,7 @@ public sealed class OverlayViewModel : ObservableBase
     public ObservableCollection<RuneshapeRowVm> RuneshapeRows { get; } = new();
     public ObservableCollection<MapCheckTagVm> MapCheckTags { get; } = new();
 
-    public ObservableCollection<string> ListingStatusOptions { get; } = new(["available", "securable", "online", "any"]);
+    public ObservableCollection<string> ListingStatusOptions { get; } = new(["securable", "available", "online", "any"]);
     public ObservableCollection<CurrencyOptionVm> CurrencyFilterOptions { get; } = new(
     [
         new CurrencyOptionVm(null, "Любая"),
@@ -1262,7 +1263,7 @@ public sealed class OverlayViewModel : ObservableBase
     public bool HasExchangeDivine { get => _hasExchangeDivine; set => SetProperty(ref _hasExchangeDivine, value); }
 
     // Status & Currency Filter
-    private string _listingStatus = "available";
+    private string _listingStatus = "securable";
     public string ListingStatus
     {
         get => _listingStatus;
@@ -1275,6 +1276,10 @@ public sealed class OverlayViewModel : ObservableBase
                 OnPropertyChanged(nameof(IsStatusOnline));
                 OnPropertyChanged(nameof(IsStatusAny));
                 OnPropertyChanged(nameof(ListingStatusDisplay));
+                OnPropertyChanged(nameof(StatusSecurableMenuLabel));
+                OnPropertyChanged(nameof(StatusAvailableMenuLabel));
+                OnPropertyChanged(nameof(StatusOnlineMenuLabel));
+                OnPropertyChanged(nameof(StatusAnyMenuLabel));
                 if (!_suppressAutoSearch)
                     _ = ExecuteSearchAsync();
             }
@@ -1288,11 +1293,17 @@ public sealed class OverlayViewModel : ObservableBase
 
     public string ListingStatusDisplay => ListingStatus switch
     {
-        "securable" => "Instant",
+        "securable" => "⚡ Instant",
+        "available" => "Inst+Onl",
         "online" => "Online",
         "any" => "Offline",
-        _ => "Instant+Onl"
+        _ => "⚡ Instant"
     };
+
+    public string StatusSecurableMenuLabel => IsStatusSecurable ? "✓  ⚡ Instant (только выкуп)" : "    ⚡ Instant (только выкуп)";
+    public string StatusAvailableMenuLabel => IsStatusAvailable ? "✓  Instant + Online" : "    Instant + Online";
+    public string StatusOnlineMenuLabel => IsStatusOnline ? "✓  Online (в сети)" : "    Online (в сети)";
+    public string StatusAnyMenuLabel => IsStatusAny ? "✓  Any / Offline (все)" : "    Any / Offline (все)";
 
     private CurrencyOptionVm _selectedCurrencyFilterOption = null!;
     public CurrencyOptionVm SelectedCurrencyFilterOption
@@ -1411,7 +1422,7 @@ public sealed class OverlayViewModel : ObservableBase
         _currentResult = null;
         _currentExchangeResult = null;
         IsPinned = forcePinned;
-        ListingStatus = ListingStatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "available";
+        ListingStatus = ListingStatusOptions.Contains(_config.ListingStatus) ? _config.ListingStatus : "securable";
         SelectedCurrencyFilterOption = CurrencyFilterOptions.FirstOrDefault(o =>
             string.Equals(o.Value, _config.DefaultCurrencyFilter, StringComparison.OrdinalIgnoreCase)) ?? CurrencyFilterOptions[0];
 
@@ -2683,8 +2694,11 @@ public sealed class OverlayViewModel : ObservableBase
 
     private void SetListingStatus(string status)
     {
-        if (ListingStatus == status)
+        if (ListingStatus == status && string.Equals(_config.ListingStatus, status, StringComparison.OrdinalIgnoreCase))
             return;
+
+        _config.ListingStatus = status;
+        ListingStatusChanged?.Invoke();
         ListingStatus = status;
     }
 

@@ -2082,4 +2082,84 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.Equal("⇒ 150 ex", vm.DivineConversions[4].ExaltLabel);
         Assert.Equal("·  10 c", vm.DivineConversions[4].ChaosLabel);
     }
+
+    [Fact]
+    public async Task DefaultSearchType_IsSecurableInstantOnly_AndSelectableAndPersistentInOverlayAndDashboard()
+    {
+        var dir = NewTempDir();
+        var (meta, ninja) = CreateSeededServices(dir);
+        var cfgPath = Path.Combine(dir, "settings.json");
+        var cfg = new AppConfig();
+        Assert.Equal("securable", cfg.ListingStatus);
+
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"st1","total":7,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var dvm = new DashboardViewModel(cfg, cfgPath, meta, ninja, _ => { });
+        var ovm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
+        ovm.ListingStatusChanged += () =>
+        {
+            cfg.Save(cfgPath);
+            dvm.SyncListingStatusFromConfig();
+        };
+
+        // 1. Default in Dashboard & Overlay is Instant-only ("securable")
+        Assert.Equal("securable", dvm.ListingStatus);
+        Assert.Equal("securable", dvm.SelectedStatusFilterOption.Value);
+        Assert.Contains("Instant", dvm.SelectedStatusFilterOption.Label, StringComparison.Ordinal);
+
+        const string itemTxt =
+            """
+            Item Class: Amulets
+            Rarity: Rare
+            Glyph Torc
+            Amber Amulet
+            --------
+            Item Level: 82
+            --------
+            +95 to maximum Life
+            """;
+        var item = Poe2ClipboardParser.Parse(itemTxt, meta);
+        await ovm.LoadItemAsync(item, forcePinned: true);
+
+        Assert.Equal("securable", ovm.ListingStatus);
+        Assert.Equal("⚡ Instant", ovm.ListingStatusDisplay);
+        Assert.StartsWith("✓", ovm.StatusSecurableMenuLabel, StringComparison.Ordinal);
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            Assert.Equal("securable", doc.RootElement.GetProperty("query").GetProperty("status").GetProperty("option").GetString());
+        }
+
+        // 2. Switching search type inside the Overlay persists to AppConfig + Dashboard and survives next item check
+        ovm.SetStatusAvailableCommand.Execute(null);
+        Assert.Equal("available", ovm.ListingStatus);
+        Assert.Equal("Inst+Onl", ovm.ListingStatusDisplay);
+        Assert.Equal("available", cfg.ListingStatus);
+        Assert.Equal("available", dvm.SelectedStatusFilterOption.Value);
+        Assert.Equal("available", AppConfig.Load(cfgPath).ListingStatus);
+
+        await ovm.LoadItemAsync(item, forcePinned: true);
+        Assert.Equal("available", ovm.ListingStatus);
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            Assert.Equal("available", doc.RootElement.GetProperty("query").GetProperty("status").GetProperty("option").GetString());
+        }
+
+        // 3. Switching back via Dashboard Settings dropdown updates config & next Overlay load immediately
+        dvm.SelectedStatusFilterOption = dvm.StatusFilterOptions.First(o => o.Value == "securable");
+        Assert.Equal("securable", cfg.ListingStatus);
+        await ovm.LoadItemAsync(item, forcePinned: true);
+        Assert.Equal("securable", ovm.ListingStatus);
+        Assert.Equal("⚡ Instant", ovm.ListingStatusDisplay);
+    }
 }

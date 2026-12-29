@@ -948,11 +948,11 @@
                                                 <Border.LayoutTransform>
                                                     <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}" />
                                                 </Border.LayoutTransform>
-                                                <StackPanel MinWidth="126">
-                                                    <Button Content="Instant + Online" Command="{Binding SetStatusAvailableCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
-                                                    <Button Content="Instant Buyout" Command="{Binding SetStatusSecurableCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
-                                                    <Button Content="Online" Command="{Binding SetStatusOnlineCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
-                                                    <Button Content="Any / Offline" Command="{Binding SetStatusAnyCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
+                                                <StackPanel MinWidth="172">
+                                                    <Button Content="{Binding StatusSecurableMenuLabel}" Command="{Binding SetStatusSecurableCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
+                                                    <Button Content="{Binding StatusAvailableMenuLabel}" Command="{Binding SetStatusAvailableCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
+                                                    <Button Content="{Binding StatusOnlineMenuLabel}" Command="{Binding SetStatusOnlineCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
+                                                    <Button Content="{Binding StatusAnyMenuLabel}" Command="{Binding SetStatusAnyCommand}" Style="{StaticResource ApplePopupItemBtn}" Click="PopupStatusOption_Click" />
                                                 </StackPanel>
                                             </Border>
                                         </Popup>
