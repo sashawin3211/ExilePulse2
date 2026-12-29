@@ -14,6 +14,7 @@ public sealed class RitualScannerService
     private readonly PoeNinjaExchangeService _ninja;
     private readonly NativeOverlayHooks _hooks;
     private readonly RitualGridOverlayWindow _hudWindow;
+    private readonly ScreenRuneshapeOcrService _ocr;
 
     private CancellationTokenSource? _activeScanCts;
     private bool _isSweepRunning;
@@ -25,56 +26,21 @@ public sealed class RitualScannerService
         TradeMetadataService metadata,
         PoeNinjaExchangeService ninja,
         NativeOverlayHooks hooks,
-        RitualGridOverlayWindow hudWindow)
+        RitualGridOverlayWindow hudWindow,
+        ScreenRuneshapeOcrService ocr)
     {
         _config = config;
         _metadata = metadata;
         _ninja = ninja;
         _hooks = hooks;
         _hudWindow = hudWindow;
+        _ocr = ocr;
     }
 
     public void CancelAndDismiss()
     {
         _activeScanCts?.Cancel();
         _hudWindow.DismissHud();
-    }
-
-    public bool IsForegroundRitualVisibleAtCursor(NativeOverlayHooks.POINT cursorPx)
-    {
-        if (!NativeOverlayHooks.IsPoe2Foreground() ||
-            !NativeOverlayHooks.TryGetForegroundWindowBounds(out var clientScreenPx) ||
-            clientScreenPx.Width < 640 ||
-            clientScreenPx.Height < 360)
-        {
-            return false;
-        }
-
-        // Only intercept Ctrl+D on an item when the cursor is inside the left/center Ritual Favours region (not the right-side Inventory!)
-        var activeW = Math.Min(clientScreenPx.Width, (int)Math.Round(clientScreenPx.Height * RitualGridDetector.MaxActiveAspectRatio));
-        var activeLeft = (clientScreenPx.Width - activeW) / 2;
-        var relX = cursorPx.X - clientScreenPx.Left;
-        if (relX < activeLeft || relX > activeLeft + (int)Math.Round(activeW * 0.62))
-            return false;
-
-        try
-        {
-            using var clientBmp = CaptureRegion(clientScreenPx);
-            var det = RitualGridDetector.Detect(clientBmp);
-            if (!det.IsPresent)
-                return false;
-
-            var gridScreen = new Rectangle(
-                clientScreenPx.Left + det.GridBoundsPx.Left - (int)det.CellSizePx,
-                clientScreenPx.Top + det.GridBoundsPx.Top - (int)(det.CellSizePx * 2),
-                det.GridBoundsPx.Width + (int)(det.CellSizePx * 2),
-                det.GridBoundsPx.Height + (int)(det.CellSizePx * 3));
-            return gridScreen.Contains(cursorPx.X, cursorPx.Y);
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     public async Task<bool> TryScanForegroundRitualAsync(bool parkCursorToClearTooltip)
@@ -97,29 +63,47 @@ public sealed class RitualScannerService
 
         _isSweepRunning = true;
         var origCursor = NativeOverlayHooks.GetCursorScreenPosition();
-        var movedToPark = false;
+        var movedCursor = false;
+        var lastTargetX = origCursor.X;
+        var lastTargetY = origCursor.Y;
 
         try
         {
-            // First check in-memory (0ms, zero cursor movement!) whether a Ritual Favours 12x10 grid is actually on screen.
-            // This prevents parking/moving the cursor when the user presses Ctrl+D on Expedition Runeshape Combinations or other panels!
+            // 1. In-memory check (0ms, ZERO cursor movement!) for 12x10 Ritual grid + WinRT OCR verification of "FAVOURS" / "TRIBUTE" header.
+            // This makes it 100% impossible to ever scan a Hideout Stash Tab (12x12, 24x24 Quad, Currency, Map, Unique) or move the mouse outside Ritual!
             RitualGridDetection detection;
             using (var initialBmp = CaptureRegion(clientScreenPx))
             {
                 detection = RitualGridDetector.Detect(initialBmp);
+                if (!detection.IsPresent)
+                    return false;
+
+                var hx = Math.Clamp((int)Math.Round(detection.GridLeftPx), 0, Math.Max(0, initialBmp.Width - 16));
+                var hy = Math.Clamp((int)Math.Round(detection.GridTopPx - 3.15 * detection.CellSizePx), 0, Math.Max(0, initialBmp.Height - 16));
+                var hw = Math.Clamp((int)Math.Round(RitualGridDetection.Columns * detection.CellSizePx), 16, initialBmp.Width - hx);
+                var hh = Math.Clamp((int)Math.Round(3.05 * detection.CellSizePx), 16, initialBmp.Height - hy);
+
+                using var headerCrop = initialBmp.Clone(new Rectangle(hx, hy, hw, hh), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                if (!await _ocr.IsRitualFavoursHeaderPresentAsync(headerCrop, ct))
+                    return false;
             }
 
-            if (!detection.IsPresent)
-                return false;
+            // 2. Confirmed Ritual Favours window: only park cursor if the cursor is currently inside the 12x10 item grid
+            // (where an open item tooltip could occlude neighbouring cells), parking gently on the Tribute bar right above the grid (NEVER at X=14 screen edge!).
+            var gridScreenRect = new Rectangle(
+                clientScreenPx.Left + detection.GridBoundsPx.Left,
+                clientScreenPx.Top + detection.GridBoundsPx.Top,
+                detection.GridBoundsPx.Width,
+                detection.GridBoundsPx.Height);
 
-            // Ritual Favours IS open: if cursor might be hovering an item inside Favours, park cursor at safe left margin
-            // for ~2 frames and re-capture so any large item tooltip occluding neighbouring cells disappears cleanly.
-            if (parkCursorToClearTooltip)
+            if (parkCursorToClearTooltip && gridScreenRect.Contains(origCursor.X, origCursor.Y))
             {
-                var safeX = clientScreenPx.Left + 14;
-                var safeY = clientScreenPx.Top + clientScreenPx.Height / 2;
+                var safeX = clientScreenPx.Left + detection.GridBoundsPx.Left + detection.GridBoundsPx.Width / 2;
+                var safeY = Math.Max(clientScreenPx.Top + 12, clientScreenPx.Top + detection.GridBoundsPx.Top - (int)Math.Round(detection.CellSizePx * 0.85));
+                lastTargetX = safeX;
+                lastTargetY = safeY;
                 NativeOverlayHooks.SetCursorScreenPosition(safeX, safeY);
-                movedToPark = true;
+                movedCursor = true;
                 await Task.Delay(45, ct);
 
                 using var cleanBmp = CaptureRegion(clientScreenPx);
@@ -131,11 +115,7 @@ public sealed class RitualScannerService
             _hudWindow.DismissHud();
 
             if (detection.OccupiedCellCount == 0)
-            {
-                if (movedToPark)
-                    NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
                 return true;
-            }
 
             var visited = new bool[RitualGridDetection.Rows, RitualGridDetection.Columns];
             var scannedSlots = new List<(RitualSlotBadgeVm Badge, ItemSlotFootprint Footprint, string RawText)>();
@@ -153,6 +133,9 @@ public sealed class RitualScannerService
                     var centerClient = detection.GetCellCenterClientPx(c, r);
                     var targetScreenX = clientScreenPx.Left + centerClient.X;
                     var targetScreenY = clientScreenPx.Top + centerClient.Y;
+                    lastTargetX = targetScreenX;
+                    lastTargetY = targetScreenY;
+                    movedCursor = true;
 
                     var rawText = await _hooks.MoveAndCopyItemFastAsync(targetScreenX, targetScreenY, ct);
                     if (string.IsNullOrWhiteSpace(rawText))
@@ -206,13 +189,7 @@ public sealed class RitualScannerService
             }
 
             if (scannedSlots.Count == 0)
-            {
-                if (movedToPark)
-                    NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
                 return false;
-            }
-
-            RestoreCursorWithoutTooltipOcclusion(origCursor, clientScreenPx, detection);
 
             var badges = scannedSlots.Select(s => s.Badge).ToList();
             _hudWindow.ShowOverGrid(clientScreenPx, detection, badges);
@@ -224,6 +201,14 @@ public sealed class RitualScannerService
         }
         finally
         {
+            // Always return cursor cleanly to where the user had it (unless the user actively moved their mouse away mid-sweep)
+            if (movedCursor)
+            {
+                var cur = NativeOverlayHooks.GetCursorScreenPosition();
+                if (Math.Abs(cur.X - lastTargetX) <= 85 && Math.Abs(cur.Y - lastTargetY) <= 85)
+                    NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
+            }
+
             _isSweepRunning = false;
             _hooks.ReleaseStuckInjectedModifiersAndResetGuard();
         }
@@ -240,35 +225,6 @@ public sealed class RitualScannerService
 
         // Unlisted / 0-value Unique in economy DB -> cheap < 1 ex fodder, zero Trade2 requests
         badge.SetPrice(0, 0, item.Rarity == Poe2ItemRarity.Unique ? "< 1 ex" : "?");
-    }
-
-    private static void RestoreCursorWithoutTooltipOcclusion(
-        NativeOverlayHooks.POINT origCursor,
-        Rectangle clientScreenPx,
-        RitualGridDetection detection)
-    {
-        var relX = origCursor.X - clientScreenPx.Left - detection.GridLeftPx;
-        var relY = origCursor.Y - clientScreenPx.Top - detection.GridTopPx;
-        var col = (int)Math.Floor(relX / detection.CellSizePx);
-        var row = (int)Math.Floor(relY / detection.CellSizePx);
-
-        if (col >= 0 && col < RitualGridDetection.Columns &&
-            row >= 0 && row < RitualGridDetection.Rows &&
-            detection.Occupied[row, col])
-        {
-            var parkCol = col + 1;
-            while (parkCol < RitualGridDetection.Columns && detection.Occupied[row, parkCol])
-                parkCol++;
-
-            var targetX = parkCol < RitualGridDetection.Columns
-                ? clientScreenPx.Left + (int)Math.Round(detection.GridLeftPx + (parkCol + 0.5) * detection.CellSizePx)
-                : clientScreenPx.Left + detection.GridBoundsPx.Right + 18;
-            NativeOverlayHooks.SetCursorScreenPosition(targetX, origCursor.Y);
-        }
-        else
-        {
-            NativeOverlayHooks.SetCursorScreenPosition(origCursor.X, origCursor.Y);
-        }
     }
 
     private static int ClampSpanCols(bool[,] occ, int c0, int r0, int desiredCols)

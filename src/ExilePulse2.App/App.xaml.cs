@@ -93,7 +93,8 @@ public partial class App : System.Windows.Application
             _metadata,
             _ninja,
             _hooks!,
-            _ritualHudWindow);
+            _ritualHudWindow,
+            _runeshapeOcr);
         SetupNinjaAutoRefresh();
 
         if (_config.AutoOpenDashboardOnFirstRun)
@@ -239,16 +240,6 @@ public partial class App : System.Windows.Application
                 };
                 await _overlayWindow.ShowItemNearCursorAsync(notCopied, forcePinned, cursorPx);
                 return;
-            }
-
-            // If Ritual Favours is open and the Ritual HUD isn't shown yet, pressing quick Ctrl+D anywhere inside Favours
-            // (even while hovering an item!) scans the entire 12x10 Ritual grid first; once the Ritual HUD is visible,
-            // pressing Ctrl+D on any specific item opens the detailed single-item Trade2 overlay (e.g. for Rares).
-            if (copyRes.InGame && !forcePinned && !_ritualScanner.IsHudVisible &&
-                _ritualScanner.IsForegroundRitualVisibleAtCursor(cursorPx))
-            {
-                if (await _ritualScanner.TryScanForegroundRitualAsync(parkCursorToClearTooltip: true))
-                    return;
             }
 
             if (string.IsNullOrWhiteSpace(copyRes.Text))

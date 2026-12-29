@@ -155,6 +155,90 @@ public sealed class ScreenRuneshapeOcrService
         return await RecognizeLinesFromBitmapAsync(boosted, ct);
     }
 
+    /// <summary>
+    /// Verifies in-memory (zero cursor movement!) that the captured header band above a candidate 12x10 grid
+    /// explicitly contains the PoE 2 Ritual "FAVOURS" / "TRIBUTE" (EN) or "ПОДНОШЕНИЯ" / "НАГРАДЫ" / "ДАНЬ" (RU) title,
+    /// guaranteeing Hideout Stash Tabs (12x12, 24x24 Quad, Currency, Map, Unique tabs) are NEVER scanned as Ritual.
+    /// </summary>
+    public async Task<bool> IsRitualFavoursHeaderPresentAsync(Bitmap headerBitmap, CancellationToken ct = default)
+    {
+        if (headerBitmap == null || (_enEngine == null && _ruEngine == null))
+            return false;
+
+        using var upscaled = UpscaleForOcr(headerBitmap);
+        var verdict = await CheckRitualHeaderBitmapAsync(upscaled, ct);
+        if (verdict.HasValue)
+            return verdict.Value;
+
+        using var boosted = EnhanceContrastForOcr(upscaled);
+        var boostedVerdict = await CheckRitualHeaderBitmapAsync(boosted, ct);
+        return boostedVerdict == true;
+    }
+
+    private async Task<bool?> CheckRitualHeaderBitmapAsync(Bitmap bmp, CancellationToken ct)
+    {
+        using var softwareBitmap = ToSoftwareBitmap(bmp);
+
+        if (_enEngine != null)
+        {
+            var enRes = await _enEngine.RecognizeAsync(softwareBitmap).AsTask(ct);
+            if (enRes?.Lines != null)
+            {
+                var enVerdict = EvaluateRitualHeaderLines(enRes.Lines.Select(l => l.Text));
+                if (enVerdict.HasValue)
+                    return enVerdict.Value;
+            }
+        }
+
+        if (_ruEngine != null)
+        {
+            var ruRes = await _ruEngine.RecognizeAsync(softwareBitmap).AsTask(ct);
+            if (ruRes?.Lines != null)
+            {
+                var ruVerdict = EvaluateRitualHeaderLines(ruRes.Lines.Select(l => l.Text));
+                if (ruVerdict.HasValue)
+                    return ruVerdict.Value;
+            }
+        }
+
+        return null;
+    }
+
+    public static bool? EvaluateRitualHeaderLines(IEnumerable<string> lines)
+    {
+        var matchedRitual = false;
+        foreach (var raw in lines)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            var upper = raw.ToUpperInvariant();
+            if (upper.Contains("STASH", StringComparison.Ordinal) ||
+                upper.Contains("ТАЙНИК", StringComparison.Ordinal) ||
+                upper.Contains("СУНДУК", StringComparison.Ordinal) ||
+                upper.Contains("GAMBLE", StringComparison.Ordinal) ||
+                upper.Contains("ТОРГОВ", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (upper.Contains("FAVOUR", StringComparison.Ordinal) ||
+                upper.Contains("FAVOR", StringComparison.Ordinal) ||
+                upper.Contains("TRIBUT", StringComparison.Ordinal) ||
+                upper.Contains("ДАНЬ", StringComparison.Ordinal) ||
+                upper.Contains("ДАНИ", StringComparison.Ordinal) ||
+                upper.Contains("ПОДНОШ", StringComparison.Ordinal) ||
+                upper.Contains("НАГРАД", StringComparison.Ordinal) ||
+                upper.Contains("МИЛОСТ", StringComparison.Ordinal) ||
+                upper.Contains("РИТУАЛ", StringComparison.Ordinal))
+            {
+                matchedRitual = true;
+            }
+        }
+
+        return matchedRitual ? true : null;
+    }
+
     private async Task<IReadOnlyList<string>> RecognizeLinesFromBitmapAsync(Bitmap bmp, CancellationToken ct)
     {
         using var softwareBitmap = ToSoftwareBitmap(bmp);

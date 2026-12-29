@@ -380,6 +380,9 @@ public static class RitualGridDetector
         if (LooksLikeTwelveRowStashInsteadOfFavours(bytes, stride, w, h, bestX, bestY, bestCell))
             return RitualGridDetection.Empty;
 
+        if (LooksLikeQuadStashSubdivision(colPeak, colLeftBase, colRightBase, xMin, xMax, bestX, bestCell))
+            return RitualGridDetection.Empty;
+
         // 5. Build 10x12 cell occupancy map (immune to white mouse cursor on empty black cells)
         var occupied = new bool[RitualGridDetection.Rows, RitualGridDetection.Columns];
         var pixStep = bestCell >= 50.0 ? 2 : 1;
@@ -553,6 +556,37 @@ public static class RitualGridDetector
         return gridTotal == 0 || (double)parchmentLight / gridTotal <= 0.45;
     }
 
+    private static bool LooksLikeQuadStashSubdivision(
+        double[] colPeak,
+        double[] colLeftBase,
+        double[] colRightBase,
+        int xMin,
+        int xMax,
+        int gridX,
+        double cell)
+    {
+        // A 24x24 Quad Stash Tab has 24 columns of 0.5*cell width, so all 12 half-cell midpoints x0 + (k + 0.5)*cell
+        // ALSO exhibit strong periodic vertical grid border lines comparable to the 13 main lines!
+        double mainProm = 0.0, halfProm = 0.0;
+        for (var k = 0; k <= RitualGridDetection.Columns; k++)
+        {
+            var lx = Math.Clamp((int)Math.Round(gridX + k * cell), xMin, xMax);
+            var b = k == 0 ? colRightBase[lx] : (k == RitualGridDetection.Columns ? colLeftBase[lx] : 0.5 * (colLeftBase[lx] + colRightBase[lx]));
+            mainProm += Math.Max(0.0, colPeak[lx] - b);
+        }
+
+        for (var k = 0; k < RitualGridDetection.Columns; k++)
+        {
+            var hx = Math.Clamp((int)Math.Round(gridX + (k + 0.5) * cell), xMin, xMax);
+            var hb = 0.5 * (colLeftBase[hx] + colRightBase[hx]);
+            halfProm += Math.Max(0.0, colPeak[hx] - hb);
+        }
+
+        var mainMean = mainProm / (RitualGridDetection.Columns + 1.0);
+        var halfMean = halfProm / RitualGridDetection.Columns;
+        return mainMean > 0 && halfMean >= mainMean * 0.58;
+    }
+
     private static bool LooksLikeTwelveRowStashInsteadOfFavours(
         byte[] bytes,
         int stride,
@@ -562,34 +596,9 @@ public static class RitualGridDetector
         int gridY,
         double cell)
     {
-        // Check for warm Ritual candles at bottom-left/bottom-right first
-        var candleWarm = 0;
-        var candleTotal = 0;
-        foreach (var cxCenter in new[] { gridX - 0.15 * cell, gridX + 12.15 * cell })
-        {
-            var cx0 = Math.Clamp((int)Math.Round(cxCenter - 0.55 * cell), 0, w - 2);
-            var cx1 = Math.Clamp((int)Math.Round(cxCenter + 0.55 * cell), cx0 + 1, w);
-            var cy0 = Math.Clamp((int)Math.Round(gridY + 9.2 * cell), 0, h - 2);
-            var cy1 = Math.Clamp((int)Math.Round(gridY + 10.7 * cell), cy0 + 1, h);
-
-            for (var y = cy0; y < cy1; y += 2)
-            {
-                var rowOff = y * stride;
-                for (var x = cx0; x < cx1; x += 2)
-                {
-                    var idx = rowOff + x * 4;
-                    candleTotal++;
-                    if (bytes[idx + 2] > 105 && bytes[idx + 1] > 40 && bytes[idx + 2] > bytes[idx] * 1.65)
-                        candleWarm++;
-                }
-            }
-        }
-
-        if (candleTotal > 0 && (double)candleWarm / candleTotal >= 0.025)
-            return false; // True Ritual candles present!
-
-        // A 12x12 Stash / Gamble grid aligned at row 0, row 1, or row 2 will have 12-col vertical grid lines continuing
-        // EITHER below row 9 ([+10.18..+11.80 cell]) OR above row 0 ([-1.80..-0.18 cell])!
+        // NEVER exempt a 12-row grid just because hideout torchlight / gold stash trim is warm near the bottom corners!
+        // A true 12x10 Ritual Favours grid NEVER has 12-col vertical grid lines continuing above Row 0 (Tribute counter bar)
+        // or below Row 9 (Offer Tribute bar). Any continuation above or below is 100% a 12x12 Stash / Vendor grid.
         return HasTwelveColumnGridBand(bytes, stride, w, h, gridX, cell, (int)Math.Round(gridY + 10.18 * cell), (int)Math.Round(gridY + 10.95 * cell)) ||
                HasTwelveColumnGridBand(bytes, stride, w, h, gridX, cell, (int)Math.Round(gridY - 0.95 * cell), (int)Math.Round(gridY - 0.18 * cell));
     }

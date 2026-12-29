@@ -1275,6 +1275,40 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Assert.False(detExp.IsPresent, "Expedition Runeshape parchment panel must never false-positive as Ritual Favours!");
         }
 
+        // 2e. Regression: 12x12 Hideout Stash Tab EVEN WITH warm hideout torchlight/gold trim at bottom corners AND 24x24 Quad Stash Tab
+        //     MUST NEVER trigger Ritual detection, and OCR header evaluator must reject STASH/ТАЙНИК and require FAVOURS/TRIBUTE!
+        using (var stashWithTorches = RenderSyntheticRitualOrStashFrame(2560, 1440, 410, 356, 70.18, rows: 12, withCandles: true))
+        {
+            Assert.False(ExilePulse2.App.Services.RitualGridDetector.Detect(stashWithTorches).IsPresent, "12x12 Stash with warm hideout lighting must be rejected!");
+        }
+
+        using (var quadStash = RenderSyntheticRitualOrStashFrame(2560, 1440, 410, 356, 35.09, rows: 24, withCandles: true))
+        {
+            using (var gq = System.Drawing.Graphics.FromImage(quadStash))
+            using (var quadPen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(52, 50, 48), 1f))
+            {
+                var qw = (int)Math.Round(24 * 35.09);
+                var qh = (int)Math.Round(24 * 35.09);
+                for (var c = 13; c <= 24; c++)
+                {
+                    var lx = (int)Math.Round(410 + c * 35.09);
+                    gq.DrawLine(quadPen, lx, 356, lx, 356 + qh);
+                }
+                for (var r = 0; r <= 24; r++)
+                {
+                    var ly = (int)Math.Round(356 + r * 35.09);
+                    gq.DrawLine(quadPen, 410, ly, 410 + qw, ly);
+                }
+            }
+            Assert.False(ExilePulse2.App.Services.RitualGridDetector.Detect(quadStash).IsPresent, "24x24 Quad Stash Tab must never be mistaken for 12x10 Ritual!");
+        }
+
+        Assert.Equal(true, ExilePulse2.App.Services.ScreenRuneshapeOcrService.EvaluateRitualHeaderLines(["FAVOURS", "5 309 TRIBUTE"]));
+        Assert.Equal(true, ExilePulse2.App.Services.ScreenRuneshapeOcrService.EvaluateRitualHeaderLines(["ПОДНОШЕНИЯ", "5 119 дани"]));
+        Assert.Equal(false, ExilePulse2.App.Services.ScreenRuneshapeOcrService.EvaluateRitualHeaderLines(["STASH", "Currency Tab"]));
+        Assert.Equal(false, ExilePulse2.App.Services.ScreenRuneshapeOcrService.EvaluateRitualHeaderLines(["ТАЙНИК"]));
+        Assert.Null(ExilePulse2.App.Services.ScreenRuneshapeOcrService.EvaluateRitualHeaderLines(["Quad Tab 1", "Dump 30"]));
+
         // 3. Verify PoE 2 item class footprints (1x1 Omen, 2x1 Belt, 1x2 Flask/Tablet, 2x2 Helmet, 2x3 Body Armour, 1x3..2x4 Sceptre)
         var omenFp = ExilePulse2.App.Services.RitualGridDetector.GetItemFootprintBounds(new ParsedPoe2Item { Rarity = Poe2ItemRarity.Currency, ItemClassRaw = "Omen" });
         Assert.True(omenFp.IsFixed && omenFp.MinCols == 1 && omenFp.MinRows == 1);
