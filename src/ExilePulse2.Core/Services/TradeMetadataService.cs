@@ -233,32 +233,42 @@ public sealed class TradeMetadataService
 
     public StatDefinition? MatchMod(string skeleton, ModDomain domain, string? tradeCategory = null)
     {
+        var candidates = MatchModCandidates(skeleton, domain, tradeCategory, itemHint: null);
+        return candidates.Count > 0 ? candidates[0] : null;
+    }
+
+    public IReadOnlyList<StatDefinition> MatchModCandidates(
+        string skeleton,
+        ModDomain domain,
+        string? tradeCategory = null,
+        string? itemHint = null)
+    {
         if (string.IsNullOrWhiteSpace(skeleton))
-            return null;
+            return Array.Empty<StatDefinition>();
 
         var group = DomainToGroup(domain);
         lock (_indexLock)
         {
             if (_statsByGroupSkeleton.TryGetValue((group, skeleton), out var list) && list.Count > 0)
-                return SelectBestCandidate(list, tradeCategory);
+                return SelectTopCandidates(list, tradeCategory, itemHint);
 
             // For rune augments, try stripping "bonded: " prefix if player has plain rune mod or vice versa
             if (domain == ModDomain.Rune && skeleton.StartsWith("bonded: ", StringComparison.Ordinal))
             {
                 var stripped = skeleton["bonded: ".Length..];
                 if (_statsByGroupSkeleton.TryGetValue(("rune", stripped), out var list2) && list2.Count > 0)
-                    return SelectBestCandidate(list2, tradeCategory);
+                    return SelectTopCandidates(list2, tradeCategory, itemHint);
             }
 
             // Plural/singular normalization fallback for Tablet / Expedition mods ("uses remaining" vs "use remaining", "remnants" vs "remnant")
             foreach (var variant in GetPluralFallbackVariants(skeleton))
             {
                 if (_statsByGroupSkeleton.TryGetValue((group, variant), out var varList) && varList.Count > 0)
-                    return SelectBestCandidate(varList, tradeCategory);
+                    return SelectTopCandidates(varList, tradeCategory, itemHint);
             }
 
             // Strict domain contract: Explicit NEVER falls back to implicit, enchant, rune, or skill!
-            return null;
+            return Array.Empty<StatDefinition>();
         }
     }
 
@@ -268,22 +278,33 @@ public sealed class TradeMetadataService
         out bool isNegated,
         string? tradeCategory = null)
     {
+        var candidates = MatchModCandidatesWithNegation(skeleton, domain, out isNegated, tradeCategory, itemHint: null);
+        return candidates.Count > 0 ? candidates[0] : null;
+    }
+
+    public IReadOnlyList<StatDefinition> MatchModCandidatesWithNegation(
+        string skeleton,
+        ModDomain domain,
+        out bool isNegated,
+        string? tradeCategory = null,
+        string? itemHint = null)
+    {
         isNegated = false;
-        var direct = MatchMod(skeleton, domain, tradeCategory);
-        if (direct != null)
+        var direct = MatchModCandidates(skeleton, domain, tradeCategory, itemHint);
+        if (direct.Count > 0)
             return direct;
 
         foreach (var negVariant in GetNegationFallbackVariants(skeleton))
         {
-            var matched = MatchMod(negVariant, domain, tradeCategory);
-            if (matched != null)
+            var matched = MatchModCandidates(negVariant, domain, tradeCategory, itemHint);
+            if (matched.Count > 0)
             {
                 isNegated = true;
                 return matched;
             }
         }
 
-        return null;
+        return Array.Empty<StatDefinition>();
     }
 
     private static IEnumerable<string> GetNegationFallbackVariants(string skeleton)
@@ -332,18 +353,41 @@ public sealed class TradeMetadataService
 
     public StatDefinition? GetFracturedCounterpart(StatDefinition? explicitStat, string skeleton, string? tradeCategory = null)
     {
+        var explicitList = explicitStat != null ? [explicitStat] : Array.Empty<StatDefinition>();
+        var list = GetFracturedCounterpartCandidates(explicitList, skeleton, tradeCategory, itemHint: null);
+        return list.Count > 0 ? list[0] : null;
+    }
+
+    public IReadOnlyList<StatDefinition> GetFracturedCounterpartCandidates(
+        IReadOnlyList<StatDefinition> explicitStats,
+        string skeleton,
+        string? tradeCategory = null,
+        string? itemHint = null)
+    {
         lock (_indexLock)
         {
-            if (explicitStat != null &&
-                explicitStat.Id.StartsWith("explicit.", StringComparison.OrdinalIgnoreCase))
+            if (explicitStats.Count > 0)
             {
-                var fracId = "fractured." + explicitStat.Id["explicit.".Length..];
-                if (_statsById.TryGetValue(fracId, out var direct))
-                    return direct;
+                var directList = new List<StatDefinition>(explicitStats.Count);
+                foreach (var es in explicitStats)
+                {
+                    if (!es.Id.StartsWith("explicit.", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var fracId = "fractured." + es.Id["explicit.".Length..];
+                    if (_statsById.TryGetValue(fracId, out var direct) &&
+                        !directList.Any(x => string.Equals(x.Id, direct.Id, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        directList.Add(direct);
+                    }
+                }
+
+                if (directList.Count > 0)
+                    return directList;
             }
         }
 
-        return MatchMod(skeleton, ModDomain.Fractured, tradeCategory);
+        return MatchModCandidates(skeleton, ModDomain.Fractured, tradeCategory, itemHint);
     }
 
     public string? ResolveStaticTradeTag(string? englishBaseType, string? englishName, int gemOrItemLevel = 0)
@@ -446,19 +490,27 @@ public sealed class TradeMetadataService
             {
                 var groupCandidates = list.Where(s => string.Equals(s.Group, pref, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (groupCandidates.Count > 0)
-                    return SelectBestCandidate(groupCandidates, tradeCategory);
+                    return SelectTopCandidates(groupCandidates, tradeCategory, itemHint: null)[0];
             }
-            return SelectBestCandidate(list, tradeCategory);
+            return SelectTopCandidates(list, tradeCategory, itemHint: null)[0];
         }
     }
 
-    private static StatDefinition SelectBestCandidate(IReadOnlyList<StatDefinition> candidates, string? tradeCategory)
+    private static IReadOnlyList<StatDefinition> SelectTopCandidates(
+        IReadOnlyList<StatDefinition> candidates,
+        string? tradeCategory,
+        string? itemHint)
     {
-        if (candidates.Count == 1)
-            return candidates[0];
+        if (candidates.Count <= 1)
+            return candidates;
 
         var cat = tradeCategory?.ToLowerInvariant() ?? string.Empty;
         var hasCategory = !string.IsNullOrWhiteSpace(cat);
+        var hint = itemHint?.Trim() ?? string.Empty;
+        var hasHint = !string.IsNullOrWhiteSpace(hint);
+        var hintIsOverseer = hasHint && hint.Contains("Overseer Tablet", StringComparison.OrdinalIgnoreCase);
+        var hintIsSandstorm = hasHint && hint.Contains("Sandstorm Visage", StringComparison.OrdinalIgnoreCase);
+        var hintIsVestige = hasHint && hint.Contains("Vestige of Darkness", StringComparison.OrdinalIgnoreCase);
 
         var isWeapon = cat.StartsWith("weapon.", StringComparison.Ordinal);
         var isAttackWeapon = isWeapon && cat is not ("weapon.wand" or "weapon.staff" or "weapon.sceptre");
@@ -470,8 +522,9 @@ public sealed class TradeMetadataService
         var isTablet = cat == "map.tablet";
         var isMap = cat.StartsWith("map.", StringComparison.Ordinal);
 
-        StatDefinition best = candidates[0];
+        var scored = new List<(StatDefinition Def, int Score)>(candidates.Count);
         var bestScore = int.MinValue;
+        StatDefinition best = candidates[0];
 
         foreach (var c in candidates)
         {
@@ -515,11 +568,60 @@ public sealed class TradeMetadataService
                 case StatScopeTag.Global:
                     score += (isAttackWeapon || isArmourDefensePiece) ? -10 : 20;
                     break;
+                case StatScopeTag.Focus:
+                    score += cat == "armour.focus" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Staff:
+                    score += cat is "weapon.staff" or "weapon.warstaff" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Wand:
+                    score += cat == "weapon.wand" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Sceptre:
+                    score += cat == "weapon.sceptre" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.TwoHandMace:
+                    score += cat == "weapon.twomace" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Shield:
+                    score += cat is "armour.shield" or "armour.buckler" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.BodyArmour:
+                    score += cat == "armour.chest" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.BodyArmourRune:
+                    score += (cat == "armour.chest" && c.Group.Equals("rune", StringComparison.OrdinalIgnoreCase)) ? 250 : (hasCategory ? -450 : -25);
+                    break;
+                case StatScopeTag.Gloves:
+                    score += cat == "armour.gloves" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Boots:
+                    score += cat == "armour.boots" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Amulet:
+                    score += cat == "accessory.amulet" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.Belt:
+                    score += cat == "accessory.belt" ? 250 : (hasCategory ? -450 : -15);
+                    break;
+                case StatScopeTag.OverseerTablet:
+                    score += (isTablet && hintIsOverseer) ? 250 : (isTablet && !hasHint ? 0 : -450);
+                    break;
+                case StatScopeTag.MapOrTablet:
+                    score += (isMap || isTablet) ? 200 : (hasCategory ? -400 : -15);
+                    break;
+                case StatScopeTag.UniqueSandstormVisage:
+                    score += hintIsSandstorm ? 250 : (hasHint ? -450 : 0);
+                    break;
+                case StatScopeTag.UniqueVestigeOfDarkness:
+                    score += hintIsVestige ? 250 : (hasHint ? -450 : 0);
+                    break;
             }
 
             if (c.Id.Contains('|', StringComparison.Ordinal))
                 score -= 50;
 
+            scored.Add((c, score));
             if (score > bestScore)
             {
                 bestScore = score;
@@ -527,37 +629,116 @@ public sealed class TradeMetadataService
             }
         }
 
-        return best;
+        if (best.Id.Contains('|', StringComparison.Ordinal))
+            return [best];
+
+        var top = new List<StatDefinition> { best };
+        foreach (var (def, score) in scored)
+        {
+            if (score == bestScore &&
+                !def.Id.Contains('|', StringComparison.Ordinal) &&
+                !top.Any(x => string.Equals(x.Id, def.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                top.Add(def);
+            }
+        }
+
+        return top;
     }
 
     private static StatScopeTag ExtractScopeTag(string id, string text)
     {
         var trimmed = text.TrimEnd();
 
-        // Weapon local crit in PoE 2 trade metadata has no "(Local)" suffix, unlike explicit.stat_587431675 (global)
-        if (id.EndsWith("stat_2375316951", StringComparison.OrdinalIgnoreCase))
+        // Untracked / untagged PoE 2 duplicate stat IDs (1:1 with Exiled Exchange 2 stats.ndjson "resolve" rules;
+        // matched by ID suffix so both EN stats_en.json and RU stats_ru.json resolve identically).
+
+        // #% more Spell Damage (Focus / Staff / Wand)
+        if (id.EndsWith("stat_3217704906", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Focus;
+        if (id.EndsWith("stat_2886964002", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Staff;
+        if (id.EndsWith("stat_586295982", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Wand;
+
+        // #% more Spell Fire Damage (Staff / Wand)
+        if (id.EndsWith("stat_2819922232", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Staff;
+        if (id.EndsWith("stat_1727490735", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Wand;
+
+        // Weapon vs Non-Weapon untagged duplicates
+        if (id.EndsWith("stat_2375316951", StringComparison.OrdinalIgnoreCase) || // #% increased Critical Hit Chance (local weapon)
+            id.EndsWith("stat_210067635", StringComparison.OrdinalIgnoreCase) ||  // #% increased Attack Speed (Local)
+            id.EndsWith("stat_691932474", StringComparison.OrdinalIgnoreCase) ||  // # to Accuracy Rating (Local)
+            id.EndsWith("stat_1574531783", StringComparison.OrdinalIgnoreCase))   // Culling Strike (Local)
+        {
             return StatScopeTag.LocalWeapon;
+        }
+        if (id.EndsWith("stat_2897413282", StringComparison.OrdinalIgnoreCase) || // # to all Attributes (Weapons)
+            id.EndsWith("stat_2933846633", StringComparison.OrdinalIgnoreCase))   // Dazes on Hit (Weapons)
+        {
+            return StatScopeTag.Weapons;
+        }
+
+        // Local Armour / Evasion / ES / Block IDs (even when locale/test omits "(Local)")
+        if (id.EndsWith("stat_4052037485", StringComparison.OrdinalIgnoreCase) || // # to maximum Energy Shield (Local)
+            id.EndsWith("stat_53045048", StringComparison.OrdinalIgnoreCase) ||   // # to Evasion Rating (Local)
+            id.EndsWith("stat_3484657501", StringComparison.OrdinalIgnoreCase) || // # to Armour (Local)
+            id.EndsWith("stat_124859000", StringComparison.OrdinalIgnoreCase) ||  // #% increased Evasion Rating (Local)
+            id.EndsWith("stat_1062208444", StringComparison.OrdinalIgnoreCase) || // #% increased Armour (Local)
+            id.EndsWith("stat_2481353198", StringComparison.OrdinalIgnoreCase))   // #% increased Block chance (Local)
+        {
+            return StatScopeTag.LocalArmour;
+        }
+
+        // Spirit
+        if (id.EndsWith("stat_2704225257", StringComparison.OrdinalIgnoreCase))   // # to Spirit (Body Armour rune)
+            return StatScopeTag.BodyArmourRune;
+        if (id.EndsWith("stat_3984865854", StringComparison.OrdinalIgnoreCase))   // #% increased Spirit (Sceptre local)
+            return StatScopeTag.Sceptre;
+
+        // Slot-specific equipment mods
+        if (id.EndsWith("stat_2582079000", StringComparison.OrdinalIgnoreCase))   // Has # Charm Slot (Belt)
+            return StatScopeTag.Belt;
+        if (id.EndsWith("stat_1030153674", StringComparison.OrdinalIgnoreCase))   // Recover #% of maximum Mana on Kill (Shield)
+            return StatScopeTag.Shield;
+        if (id.EndsWith("stat_2261942307", StringComparison.OrdinalIgnoreCase))   // Unique rarity-only (Body Armour)
+            return StatScopeTag.BodyArmour;
+        if (id.EndsWith("stat_1602191394", StringComparison.OrdinalIgnoreCase))   // Unique rarity-only (Gloves)
+            return StatScopeTag.Gloves;
+        if (id.EndsWith("stat_2879778895", StringComparison.OrdinalIgnoreCase))   // Shrine buff every 10s (Two Hand Mace)
+            return StatScopeTag.TwoHandMace;
+
+        // Tablets / Maps / Overseer Tablet
+        if (id.EndsWith("stat_775597083", StringComparison.OrdinalIgnoreCase) ||  // Azmeri Spirit (Overseer Tablet)
+            id.EndsWith("stat_2162684861", StringComparison.OrdinalIgnoreCase) || // Essence (Overseer Tablet)
+            id.EndsWith("stat_3042527515", StringComparison.OrdinalIgnoreCase) || // Shrine (Overseer Tablet)
+            id.EndsWith("stat_3040603554", StringComparison.OrdinalIgnoreCase))   // Strongbox (Overseer Tablet)
+        {
+            return StatScopeTag.OverseerTablet;
+        }
+        if (id.EndsWith("stat_57434274", StringComparison.OrdinalIgnoreCase) ||   // #% increased Experience gain in Map
+            id.EndsWith("stat_2306002879", StringComparison.OrdinalIgnoreCase))   // #% increased Rarity of Items found in Map
+        {
+            return StatScopeTag.MapOrTablet;
+        }
+
+        // Granted Skills & Unique-named duplicates
+        if (id.Equals("skill.unique_breach_lightning_bolt", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Amulet;
+        if (id.Equals("skill.blink", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.BodyArmour;
+        if (id.Equals("skill.corpse_cloud_triggered", StringComparison.OrdinalIgnoreCase))
+            return StatScopeTag.Boots;
+        if (id.EndsWith("stat_1464727508", StringComparison.OrdinalIgnoreCase))   // Enemies in your Presence are Blinded (Sandstorm Visage)
+            return StatScopeTag.UniqueSandstormVisage;
+        if (id.EndsWith("stat_2080373320", StringComparison.OrdinalIgnoreCase))   // Enemies in your Presence are Blinded (Vestige of Darkness)
+            return StatScopeTag.UniqueVestigeOfDarkness;
 
         if (trimmed.EndsWith("(Local)", StringComparison.OrdinalIgnoreCase) ||
             trimmed.EndsWith("(На предмете)", StringComparison.OrdinalIgnoreCase))
         {
-            if (id.EndsWith("stat_210067635", StringComparison.OrdinalIgnoreCase) ||  // #% increased Attack Speed (Local)
-                id.EndsWith("stat_691932474", StringComparison.OrdinalIgnoreCase) ||  // # to Accuracy Rating (Local)
-                id.EndsWith("stat_1574531783", StringComparison.OrdinalIgnoreCase))   // Culling Strike (Local)
-            {
-                return StatScopeTag.LocalWeapon;
-            }
-
-            if (id.EndsWith("stat_4052037485", StringComparison.OrdinalIgnoreCase) || // # to maximum Energy Shield (Local)
-                id.EndsWith("stat_53045048", StringComparison.OrdinalIgnoreCase) ||   // # to Evasion Rating (Local)
-                id.EndsWith("stat_3484657501", StringComparison.OrdinalIgnoreCase) || // # to Armour (Local)
-                id.EndsWith("stat_124859000", StringComparison.OrdinalIgnoreCase) ||  // #% increased Evasion Rating (Local)
-                id.EndsWith("stat_1062208444", StringComparison.OrdinalIgnoreCase) || // #% increased Armour (Local)
-                id.EndsWith("stat_2481353198", StringComparison.OrdinalIgnoreCase))   // #% increased Block chance (Local)
-            {
-                return StatScopeTag.LocalArmour;
-            }
-
             return StatScopeTag.Local;
         }
 

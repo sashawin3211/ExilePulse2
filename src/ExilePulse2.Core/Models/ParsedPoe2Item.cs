@@ -64,6 +64,9 @@ public sealed class ParsedItemMod
     public StatDefinition? MatchedStat { get; set; }
     public StatDefinition? ExplicitStat { get; init; }
     public StatDefinition? FracturedStat { get; init; }
+    public IReadOnlyList<StatDefinition> CandidateStats { get; set; } = Array.Empty<StatDefinition>();
+    public IReadOnlyList<StatDefinition> ExplicitCandidateStats { get; init; } = Array.Empty<StatDefinition>();
+    public IReadOnlyList<StatDefinition> FracturedCandidateStats { get; init; } = Array.Empty<StatDefinition>();
     public double? FilterMin { get; set; }
     public double? FilterMax { get; set; }
     public bool IsChecked { get; set; }
@@ -92,12 +95,14 @@ public sealed class ParsedItemMod
         {
             Domain = ModDomain.Fractured;
             MatchedStat = FracturedStat;
+            CandidateStats = FracturedCandidateStats.Count > 0 ? FracturedCandidateStats : [FracturedStat];
             return true;
         }
         if (!wantFractured && ExplicitStat != null)
         {
             Domain = ModDomain.Explicit;
             MatchedStat = ExplicitStat;
+            CandidateStats = ExplicitCandidateStats.Count > 0 ? ExplicitCandidateStats : [ExplicitStat];
             return true;
         }
         return false;

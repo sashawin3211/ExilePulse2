@@ -125,8 +125,9 @@ public sealed class Poe2TradeApiClient
                 query["type"] = item.EffectiveSearchBaseType;
         }
 
-        // Active mod filters
-        var statFilters = new List<object>();
+        // Active mod filters (single ID -> query.stats[0] "and"; tied multi-IDs -> separate "count" min:1 group, 1:1 with EE2)
+        var andFilters = new List<object>();
+        var countGroups = new List<Dictionary<string, object?>>();
         foreach (var mod in item.Mods)
         {
             if (!mod.IsChecked || mod.MatchedStat == null)
@@ -141,25 +142,69 @@ public sealed class Poe2TradeApiClient
                 valObj = d;
             }
 
-            var f = new Dictionary<string, object?>
+            var candidateIds = new List<string>();
+            if (mod.CandidateStats.Count > 1 &&
+                mod.CandidateStats.Any(c => string.Equals(c.Id, mod.MatchedStat.Id, StringComparison.OrdinalIgnoreCase)))
             {
-                ["id"] = mod.MatchedStat.Id,
-                ["disabled"] = false
-            };
-            if (valObj != null)
-                f["value"] = valObj;
+                foreach (var c in mod.CandidateStats)
+                {
+                    if (!candidateIds.Contains(c.Id, StringComparer.OrdinalIgnoreCase))
+                        candidateIds.Add(c.Id);
+                }
+            }
+            else
+            {
+                candidateIds.Add(mod.MatchedStat.Id);
+            }
 
-            statFilters.Add(f);
+            if (candidateIds.Count == 1)
+            {
+                var f = new Dictionary<string, object?>
+                {
+                    ["id"] = candidateIds[0],
+                    ["disabled"] = false
+                };
+                if (valObj != null)
+                    f["value"] = valObj;
+
+                andFilters.Add(f);
+            }
+            else
+            {
+                var groupFilters = new List<object>(candidateIds.Count);
+                foreach (var cid in candidateIds)
+                {
+                    var f = new Dictionary<string, object?>
+                    {
+                        ["id"] = cid,
+                        ["disabled"] = false
+                    };
+                    if (valObj != null)
+                        f["value"] = valObj;
+
+                    groupFilters.Add(f);
+                }
+
+                countGroups.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "count",
+                    ["value"] = new Dictionary<string, object?> { ["min"] = 1 },
+                    ["disabled"] = false,
+                    ["filters"] = groupFilters
+                });
+            }
         }
 
-        query["stats"] = new[]
+        var statGroups = new List<Dictionary<string, object?>>(1 + countGroups.Count)
         {
             new Dictionary<string, object?>
             {
                 ["type"] = "and",
-                ["filters"] = statFilters
+                ["filters"] = andFilters
             }
         };
+        statGroups.AddRange(countGroups);
+        query["stats"] = statGroups;
 
         var filters = new Dictionary<string, object?>();
         var hasTypeQuery = query.ContainsKey("type");

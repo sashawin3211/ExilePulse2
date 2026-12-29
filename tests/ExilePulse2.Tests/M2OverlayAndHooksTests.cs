@@ -1803,4 +1803,250 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
         }
     }
+
+    [Fact]
+    public async Task TasalianFocus_AndDuplicateStatDisambiguation_ResolvesFocusStaffWand_SuppressesLocalArmourStats_AndEmitsCountGroupForTiedMultiIds()
+    {
+        var dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "leagues_en.json"),
+            """{"result":[{"id":"Conquerors of Wraeclast","realm":"poe2","text":"Conquerors of Wraeclast"}]}""");
+        File.WriteAllText(Path.Combine(dir, "static_en.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "items_en.json"),
+            """
+            {"result":[
+              {"id":"armour","label":"Armour","entries":[
+                {"type":"Tasalian Focus"},
+                {"type":"Amber Amulet"}
+              ]},
+              {"id":"weapon","label":"Weapons","entries":[
+                {"type":"Voltaic Staff"},
+                {"type":"Attuned Wand"},
+                {"type":"Omen Sceptre"}
+              ]},
+              {"id":"map","label":"Maps","entries":[
+                {"type":"Overseer Tablet"},
+                {"type":"Delirium Tablet"}
+              ]}
+            ]}
+            """);
+        File.WriteAllText(Path.Combine(dir, "stats_en.json"),
+            """
+            {"result":[
+              {"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_2886964002","text":"#% more Spell Damage","type":"explicit"},
+                {"id":"explicit.stat_586295982","text":"#% more Spell Damage","type":"explicit"},
+                {"id":"explicit.stat_3217704906","text":"#% more Spell Damage","type":"explicit"},
+                {"id":"explicit.stat_4015621042","text":"#% increased Energy Shield (Local)","type":"explicit"},
+                {"id":"explicit.stat_4052037485","text":"# to maximum Energy Shield (Local)","type":"explicit"},
+                {"id":"explicit.stat_3489782002","text":"# to maximum Energy Shield","type":"explicit"},
+                {"id":"explicit.stat_3372524247","text":"#% to Fire Resistance","type":"explicit"},
+                {"id":"explicit.stat_1671376347","text":"#% to Lightning Resistance","type":"explicit"},
+                {"id":"explicit.stat_4220027924","text":"#% to Cold Resistance","type":"explicit"},
+                {"id":"explicit.stat_2897413282","text":"# to all Attributes","type":"explicit"},
+                {"id":"explicit.stat_1379411836","text":"# to all Attributes","type":"explicit"},
+                {"id":"explicit.stat_3984865854","text":"#% increased Spirit","type":"explicit"},
+                {"id":"explicit.stat_1416406066","text":"#% increased Spirit","type":"explicit"},
+                {"id":"explicit.stat_2704225257","text":"# to Spirit","type":"explicit"},
+                {"id":"explicit.stat_3981240776","text":"# to Spirit","type":"explicit"},
+                {"id":"explicit.stat_3042527515","text":"Map contains an additional Shrine","type":"explicit"},
+                {"id":"explicit.stat_1468737867","text":"Map contains an additional Shrine","type":"explicit"},
+                {"id":"explicit.stat_3336230913","text":"# to maximum Runic Ward","type":"explicit"},
+                {"id":"explicit.stat_774059442","text":"# to maximum Runic Ward","type":"explicit"}
+              ]},
+              {"id":"fractured","label":"Fractured","entries":[
+                {"id":"fractured.stat_2886964002","text":"#% more Spell Damage","type":"fractured"},
+                {"id":"fractured.stat_586295982","text":"#% more Spell Damage","type":"fractured"},
+                {"id":"fractured.stat_3217704906","text":"#% more Spell Damage","type":"fractured"}
+              ]},
+              {"id":"rune","label":"Rune","entries":[
+                {"id":"rune.stat_2704225257","text":"# to Spirit","type":"rune"},
+                {"id":"rune.stat_3981240776","text":"# to Spirit","type":"rune"}
+              ]},
+              {"id":"desecrated","label":"Desecrated","entries":[
+                {"id":"desecrated.stat_4015621042","text":"#% increased Energy Shield (Local)","type":"desecrated"}
+              ]},
+              {"id":"pseudo","label":"Pseudo","entries":[
+                {"id":"pseudo.pseudo_total_elemental_resistance","text":"+#% total Elemental Resistance","type":"pseudo"}
+              ]}
+            ]}
+            """);
+
+        var meta = new TradeMetadataService(dir);
+        await meta.InitializeAsync();
+        var ninja = new PoeNinjaExchangeService(dir);
+
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"focus1","total":145,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = true, DefaultMinRollRatio = 0.85 }, meta, ninja, client, _ => { }, () => { });
+
+        // 1. User's exact Gale Charm Tasalian Focus
+        const string focusTxt =
+            """
+            Item Class: Foci
+            Rarity: Rare
+            Gale Charm
+            Tasalian Focus
+            --------
+            Energy Shield: 282 (augmented)
+            --------
+            Requires: Level 80, 106 (augmented) Int
+            --------
+            Item Level: 82
+            --------
+            { Prefix Modifier "Occultist's" (Tier: 1) }
+            20(20-21)% more Spell Damage
+            { Desecrated Prefix Modifier "Fearless" (Tier: 4) — Energy Shield }
+            66(56-67)% increased Energy Shield
+            { Prefix Modifier "Scintillating" (Tier: 2) — Energy Shield }
+            +79(74-80) to maximum Energy Shield
+            { Suffix Modifier "of the Volcano" (Tier: 3) — Elemental, Fire, Resistance }
+            +31(31-35)% to Fire Resistance
+            { Suffix Modifier "of the Lightning" (Tier: 2) — Elemental, Lightning, Resistance }
+            +38(36-40)% to Lightning Resistance
+            { Suffix Modifier "of the Polar Bear" (Tier: 3) — Elemental, Cold, Resistance }
+            +32(31-35)% to Cold Resistance
+            """;
+
+        var focus = Poe2ClipboardParser.Parse(focusTxt, meta, 0.85);
+        Assert.Equal("armour.focus", focus.TradeCategory);
+        Assert.Equal(338, focus.Metrics.EnergyShield);
+
+        var moreSpell = focus.Mods.Single(m => m.Skeleton == "#% more spell damage");
+        Assert.Equal("explicit.stat_3217704906", moreSpell.MatchedStat?.Id);
+        Assert.Single(moreSpell.CandidateStats);
+        Assert.True(moreSpell.IsChecked);
+        Assert.True(moreSpell.IsSmartPriority);
+        Assert.Equal(17.0, moreSpell.FilterMin);
+
+        // Toggle [F] on Focus #% more Spell Damage -> fractured.stat_3217704906
+        Assert.True(moreSpell.CanToggleFractured);
+        Assert.True(moreSpell.ToggleFractured(true));
+        Assert.Equal("fractured.stat_3217704906", moreSpell.MatchedStat?.Id);
+        Assert.True(moreSpell.ToggleFractured(false));
+        Assert.Equal("explicit.stat_3217704906", moreSpell.MatchedStat?.Id);
+
+        // Local ES mods MUST NOT be auto-checked alongside EsChip (ARMOUR_STATS parity)
+        var esPct = focus.Mods.Single(m => m.MatchedStat?.Id == "explicit.stat_4015621042");
+        var esFlat = focus.Mods.Single(m => m.MatchedStat?.Id == "explicit.stat_4052037485");
+        Assert.False(esPct.IsChecked);
+        Assert.False(esPct.IsSmartPriority);
+        Assert.False(esFlat.IsChecked);
+        Assert.False(esFlat.IsSmartPriority);
+
+        // Pseudo total elemental resistance is checked (101 * 0.85 = 85); individual resistances are unchecked
+        var pseudoEle = focus.Mods.Single(m => m.MatchedStat?.Id == "pseudo.pseudo_total_elemental_resistance");
+        Assert.True(pseudoEle.IsChecked);
+        Assert.Equal(85.0, pseudoEle.FilterMin);
+        Assert.All(focus.Mods.Where(m => !m.IsSynthesizedPseudo && m.Skeleton.Contains("resistance")), m =>
+        {
+            Assert.False(m.IsChecked);
+            Assert.False(m.IsSmartPriority);
+        });
+
+        await vm.LoadItemAsync(focus, forcePinned: true);
+        Assert.True(vm.EsChip.IsActive);
+        Assert.Equal(287, vm.EsChip.MinInt);
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var q = doc.RootElement.GetProperty("query");
+            var filters = q.GetProperty("filters");
+            Assert.Equal("armour.focus", filters.GetProperty("type_filters").GetProperty("filters").GetProperty("category").GetProperty("option").GetString());
+            Assert.Equal(287, filters.GetProperty("equipment_filters").GetProperty("filters").GetProperty("es").GetProperty("min").GetInt32());
+            Assert.Equal("false", filters.GetProperty("misc_filters").GetProperty("filters").GetProperty("corrupted").GetProperty("option").GetString());
+
+            var statsArr = q.GetProperty("stats");
+            Assert.Equal(1, statsArr.GetArrayLength());
+            var andFilters = statsArr[0].GetProperty("filters");
+            Assert.Equal(2, andFilters.GetArrayLength());
+            var ids = Enumerable.Range(0, andFilters.GetArrayLength()).Select(i => andFilters[i].GetProperty("id").GetString()).ToList();
+            Assert.Contains("pseudo.pseudo_total_elemental_resistance", ids);
+            Assert.Contains("explicit.stat_3217704906", ids);
+            Assert.DoesNotContain("explicit.stat_2886964002", ids);
+            Assert.DoesNotContain("explicit.stat_4015621042", ids);
+            Assert.DoesNotContain("explicit.stat_4052037485", ids);
+        }
+
+        // 2. Staff vs Wand #% more Spell Damage, Attributes, Spirit, Body Armour Rune Spirit, Overseer vs Delirium Tablet
+        Assert.Equal("explicit.stat_2886964002", meta.MatchMod("#% more spell damage", ModDomain.Explicit, "weapon.staff")?.Id);
+        Assert.Equal("explicit.stat_586295982", meta.MatchMod("#% more spell damage", ModDomain.Explicit, "weapon.wand")?.Id);
+        Assert.Equal("explicit.stat_2897413282", meta.MatchMod("# to all attributes", ModDomain.Explicit, "weapon.wand")?.Id);
+        Assert.Equal("explicit.stat_1379411836", meta.MatchMod("# to all attributes", ModDomain.Explicit, "accessory.amulet")?.Id);
+        Assert.Equal("explicit.stat_3984865854", meta.MatchMod("#% increased spirit", ModDomain.Explicit, "weapon.sceptre")?.Id);
+        Assert.Equal("explicit.stat_1416406066", meta.MatchMod("#% increased spirit", ModDomain.Explicit, "accessory.amulet")?.Id);
+        Assert.Equal("explicit.stat_3981240776", meta.MatchMod("# to spirit", ModDomain.Explicit, "armour.chest")?.Id);
+        Assert.Equal("rune.stat_2704225257", meta.MatchMod("# to spirit", ModDomain.Rune, "armour.chest")?.Id);
+        Assert.Equal("explicit.stat_3042527515", meta.MatchModCandidates("map contains an additional shrine", ModDomain.Explicit, "map.tablet", "Overseer Tablet").Single().Id);
+        Assert.Equal("explicit.stat_1468737867", meta.MatchModCandidates("map contains an additional shrine", ModDomain.Explicit, "map.tablet", "Delirium Tablet").Single().Id);
+
+        // 3. Genuinely tied multi-ID stats -> emit type: "count", value: { min: 1 } group matching Exiled Exchange 2!
+        var wardCandidates = meta.MatchModCandidates("# to maximum runic ward", ModDomain.Explicit, "armour.focus");
+        Assert.Equal(2, wardCandidates.Count);
+        var unknownCatSpellCandidates = meta.MatchModCandidates("#% more spell damage", ModDomain.Explicit, tradeCategory: null);
+        Assert.Equal(3, unknownCatSpellCandidates.Count);
+
+        var tiedItem = new ParsedPoe2Item
+        {
+            Rarity = Poe2ItemRarity.Rare,
+            TradeCategory = "armour.focus",
+            BaseType = "Tasalian Focus",
+            Mods =
+            {
+                new ParsedItemMod
+                {
+                    CleanText = "+50 to maximum Runic Ward",
+                    Skeleton = "# to maximum runic ward",
+                    Domain = ModDomain.Explicit,
+                    MatchedStat = wardCandidates[0],
+                    CandidateStats = wardCandidates,
+                    FilterMin = 42,
+                    IsChecked = true
+                },
+                new ParsedItemMod
+                {
+                    CleanText = "20% more Spell Damage",
+                    Skeleton = "#% more spell damage",
+                    Domain = ModDomain.Explicit,
+                    MatchedStat = unknownCatSpellCandidates[0],
+                    CandidateStats = unknownCatSpellCandidates,
+                    FilterMin = 17,
+                    IsChecked = true
+                }
+            }
+        };
+
+        var tiedJson = client.BuildSearchRequestJson(tiedItem, new TradeSearchOptions());
+        using (var doc = JsonDocument.Parse(tiedJson))
+        {
+            var stats = doc.RootElement.GetProperty("query").GetProperty("stats");
+            Assert.Equal(3, stats.GetArrayLength());
+            Assert.Equal("and", stats[0].GetProperty("type").GetString());
+            Assert.Equal(0, stats[0].GetProperty("filters").GetArrayLength());
+
+            Assert.Equal("count", stats[1].GetProperty("type").GetString());
+            Assert.Equal(1, stats[1].GetProperty("value").GetProperty("min").GetInt32());
+            var wardIds = Enumerable.Range(0, stats[1].GetProperty("filters").GetArrayLength())
+                .Select(i => stats[1].GetProperty("filters")[i].GetProperty("id").GetString()).ToList();
+            Assert.Contains("explicit.stat_3336230913", wardIds);
+            Assert.Contains("explicit.stat_774059442", wardIds);
+
+            Assert.Equal("count", stats[2].GetProperty("type").GetString());
+            Assert.Equal(1, stats[2].GetProperty("value").GetProperty("min").GetInt32());
+            var spellIds = Enumerable.Range(0, stats[2].GetProperty("filters").GetArrayLength())
+                .Select(i => stats[2].GetProperty("filters")[i].GetProperty("id").GetString()).ToList();
+            Assert.Contains("explicit.stat_3217704906", spellIds);
+            Assert.Contains("explicit.stat_2886964002", spellIds);
+            Assert.Contains("explicit.stat_586295982", spellIds);
+        }
+    }
 }

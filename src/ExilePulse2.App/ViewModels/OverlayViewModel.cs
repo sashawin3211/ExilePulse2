@@ -1579,17 +1579,17 @@ public sealed class OverlayViewModel : ObservableBase
 
         ArmourChip.ConfigureSilent(
             item.Metrics.Armour > 40,
-            false,
+            item.Rarity == Poe2ItemRarity.Rare && !isOverSocketedEquipment && item.Metrics.Armour >= 250,
             item.Metrics.Armour > 40 ? (int)ScaleByRollRatio(item.Metrics.Armour, rollRatio) : null);
 
         EvasionChip.ConfigureSilent(
             item.Metrics.Evasion > 40,
-            false,
+            item.Rarity == Poe2ItemRarity.Rare && !isOverSocketedEquipment && item.Metrics.Evasion >= 250,
             item.Metrics.Evasion > 40 ? (int)ScaleByRollRatio(item.Metrics.Evasion, rollRatio) : null);
 
         EsChip.ConfigureSilent(
             item.Metrics.EnergyShield > 20,
-            item.Metrics.EnergyShield >= 120 && item.Rarity == Poe2ItemRarity.Rare,
+            item.Rarity == Poe2ItemRarity.Rare && !isOverSocketedEquipment && item.Metrics.EnergyShield >= 100,
             item.Metrics.EnergyShield > 20 ? (int)ScaleByRollRatio(item.Metrics.EnergyShield, rollRatio) : null);
 
         SpiritChip.ConfigureSilent(

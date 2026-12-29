@@ -262,10 +262,11 @@ public static partial class Poe2ClipboardParser
                 if (string.IsNullOrWhiteSpace(skeleton))
                     continue;
 
-                var matched = TryMatchModStrict(metadata, skeleton, searchDomain, originalDomain, headerInfo.GenerationTag, item.TradeCategory, out var isNegated);
+                var itemHint = BuildItemHint(item);
+                var matchedCandidates = TryMatchModCandidatesStrict(metadata, skeleton, searchDomain, originalDomain, headerInfo.GenerationTag, item.TradeCategory, itemHint, out var isNegated);
 
                 // Handle 2-line and 3-line mods (trying both space and newline joining, skipping reminder lines)
-                if (matched == null)
+                if (matchedCandidates.Count == 0)
                 {
                     var candidateIndices = new List<int>(2);
                     for (var look = lineIdx + 1; look < lines.Length && candidateIndices.Count < 2; look++)
@@ -299,9 +300,9 @@ public static partial class Poe2ClipboardParser
                                     : ModDomain.Explicit;
                             var cSearchDom = GetSearchDomain(cOrigDom, item.TradeCategory);
                             var cSkel = StatTextNormalizer.ToCanonicalSkeleton(combinedClean, out var cVals);
-                            var cMatch = TryMatchModStrict(metadata, cSkel, cSearchDom, cOrigDom, headerInfo.GenerationTag, item.TradeCategory, out var cNegated);
+                            var cMatches = TryMatchModCandidatesStrict(metadata, cSkel, cSearchDom, cOrigDom, headerInfo.GenerationTag, item.TradeCategory, itemHint, out var cNegated);
 
-                            if (cMatch != null)
+                            if (cMatches.Count > 0)
                             {
                                 rawLine = combinedRaw;
                                 cleanText = combinedClean;
@@ -311,17 +312,19 @@ public static partial class Poe2ClipboardParser
                                 hasRollBounds = StatTextNormalizer.ExtractAdvancedRollBounds(combinedRaw, out rollMin, out rollMax);
                                 skeleton = cSkel;
                                 vals = cVals;
-                                matched = cMatch;
+                                matchedCandidates = cMatches;
                                 isNegated = cNegated;
                                 lineIdx = candidateIndices[extraCount - 1];
                                 break;
                             }
                         }
 
-                        if (matched != null)
+                        if (matchedCandidates.Count > 0)
                             break;
                     }
                 }
+
+                var matched = matchedCandidates.Count > 0 ? matchedCandidates[0] : null;
 
                 if (isNegated)
                 {
@@ -339,6 +342,8 @@ public static partial class Poe2ClipboardParser
                 ModDomain resolvedDomain;
                 StatDefinition? explicitStat = null;
                 StatDefinition? fracturedStat = null;
+                IReadOnlyList<StatDefinition> explicitCandidateStats = Array.Empty<StatDefinition>();
+                IReadOnlyList<StatDefinition> fracturedCandidateStats = Array.Empty<StatDefinition>();
 
                 if (originalDomain is ModDomain.Explicit or ModDomain.Fractured or ModDomain.Desecrated or ModDomain.Crafted)
                 {
@@ -346,14 +351,25 @@ public static partial class Poe2ClipboardParser
                     {
                         resolvedDomain = ModDomain.Explicit;
                         explicitStat = matched;
-                        fracturedStat = metadata?.GetFracturedCounterpart(explicitStat, skeleton, item.TradeCategory);
+                        explicitCandidateStats = matchedCandidates;
+                        fracturedCandidateStats = metadata?.GetFracturedCounterpartCandidates(explicitCandidateStats, skeleton, item.TradeCategory, itemHint)
+                                                  ?? Array.Empty<StatDefinition>();
+                        fracturedStat = fracturedCandidateStats.Count > 0 ? fracturedCandidateStats[0] : null;
                     }
                     else if (matched != null)
                     {
                         resolvedDomain = ParseGroupToDomain(matched.Group, searchDomain);
-                        fracturedStat = resolvedDomain == ModDomain.Fractured
-                            ? matched
-                            : metadata?.GetFracturedCounterpart(null, skeleton, item.TradeCategory);
+                        if (resolvedDomain == ModDomain.Fractured)
+                        {
+                            fracturedCandidateStats = matchedCandidates;
+                            fracturedStat = matched;
+                        }
+                        else
+                        {
+                            fracturedCandidateStats = metadata?.GetFracturedCounterpartCandidates(Array.Empty<StatDefinition>(), skeleton, item.TradeCategory, itemHint)
+                                                      ?? Array.Empty<StatDefinition>();
+                            fracturedStat = fracturedCandidateStats.Count > 0 ? fracturedCandidateStats[0] : null;
+                        }
                     }
                     else
                     {
@@ -378,6 +394,9 @@ public static partial class Poe2ClipboardParser
                     MatchedStat = matched,
                     ExplicitStat = explicitStat,
                     FracturedStat = fracturedStat,
+                    CandidateStats = matchedCandidates,
+                    ExplicitCandidateStats = explicitCandidateStats,
+                    FracturedCandidateStats = fracturedCandidateStats,
                     TierTag = headerInfo.TierTag,
                     IsUnscalable = isUnscalable,
                     IsNegated = isNegated,
@@ -990,41 +1009,53 @@ public static partial class Poe2ClipboardParser
         return originalDomain;
     }
 
-    private static StatDefinition? TryMatchModStrict(
+    private static string? BuildItemHint(ParsedPoe2Item item)
+    {
+        var name = item.EffectiveSearchName;
+        var baseType = item.EffectiveSearchBaseType;
+        if (string.IsNullOrWhiteSpace(name))
+            return string.IsNullOrWhiteSpace(baseType) ? null : baseType;
+        if (string.IsNullOrWhiteSpace(baseType) || string.Equals(name, baseType, StringComparison.OrdinalIgnoreCase))
+            return name;
+        return $"{name} {baseType}";
+    }
+
+    private static IReadOnlyList<StatDefinition> TryMatchModCandidatesStrict(
         TradeMetadataService? metadata,
         string skeleton,
         ModDomain searchDomain,
         ModDomain originalDomain,
         string generationTag,
         string? tradeCategory,
+        string? itemHint,
         out bool isNegated)
     {
         isNegated = false;
         if (metadata == null)
-            return null;
+            return Array.Empty<StatDefinition>();
 
-        var matched = metadata.MatchModWithNegation(skeleton, searchDomain, out isNegated, tradeCategory);
-        if (matched != null)
+        var matched = metadata.MatchModCandidatesWithNegation(skeleton, searchDomain, out isNegated, tradeCategory, itemHint);
+        if (matched.Count > 0)
             return matched;
 
         // Strict Explicit family fallback only: NEVER fall back to Implicit, Enchant, Rune, or Skill!
         if (searchDomain == ModDomain.Explicit)
         {
             if (originalDomain is ModDomain.Fractured or ModDomain.Desecrated or ModDomain.Crafted)
-                return metadata.MatchModWithNegation(skeleton, originalDomain, out isNegated, tradeCategory);
+                return metadata.MatchModCandidatesWithNegation(skeleton, originalDomain, out isNegated, tradeCategory, itemHint);
 
             if (string.IsNullOrEmpty(generationTag))
             {
                 foreach (var altExplicitFamily in new[] { ModDomain.Desecrated, ModDomain.Fractured, ModDomain.Crafted })
                 {
-                    matched = metadata.MatchModWithNegation(skeleton, altExplicitFamily, out isNegated, tradeCategory);
-                    if (matched != null)
+                    matched = metadata.MatchModCandidatesWithNegation(skeleton, altExplicitFamily, out isNegated, tradeCategory, itemHint);
+                    if (matched.Count > 0)
                         return matched;
                 }
             }
         }
 
-        return null;
+        return Array.Empty<StatDefinition>();
     }
 
     private static ModDomain ParseGroupToDomain(string group, ModDomain fallback) => group.ToLowerInvariant() switch
@@ -1116,12 +1147,17 @@ public static partial class Poe2ClipboardParser
             var val = isRangePair
                 ? (mod.Values[0] + mod.Values[1]) * 0.5
                 : mod.Values[0];
-            // Discrete / small integer rolls like "+2 to Level of all Projectile Skills", "Has 2 Charm Slots", or "# uses remaining" on Tablets
+            // Discrete / small integer rolls like "+2 to Level of all Projectile Skills", "Has 2 Charm Slots", "+2 additional Arrows", or "# uses remaining" on Tablets
             var isDiscreteSmall = isUsesRemaining ||
                                   (Math.Abs(val - Math.Round(val)) < 0.001 && Math.Abs(val) <= 5 &&
                                    (mod.CleanText.Contains("Level", StringComparison.OrdinalIgnoreCase) ||
                                     mod.CleanText.Contains("уровн", StringComparison.OrdinalIgnoreCase) ||
                                     mod.CleanText.Contains("Projectiles", StringComparison.OrdinalIgnoreCase) ||
+                                    mod.CleanText.Contains("additional Arrow", StringComparison.OrdinalIgnoreCase) ||
+                                    mod.CleanText.Contains("additional Projectile", StringComparison.OrdinalIgnoreCase) ||
+                                    (mod.CleanText.Contains("дополнительн", StringComparison.OrdinalIgnoreCase) &&
+                                     (mod.CleanText.Contains("стрел", StringComparison.OrdinalIgnoreCase) ||
+                                      mod.CleanText.Contains("снаряд", StringComparison.OrdinalIgnoreCase))) ||
                                     mod.CleanText.Contains("Charm Slot", StringComparison.OrdinalIgnoreCase) ||
                                     mod.CleanText.Contains("Maximum", StringComparison.OrdinalIgnoreCase)));
 
@@ -1179,12 +1215,40 @@ public static partial class Poe2ClipboardParser
              sk.Contains("экспедиц") || sk.Contains("реликт") || sk.Contains("руническ") ||
              sk.Contains("журнал") || sk.Contains("веризи"));
 
+        var isHighTierSpellDmg =
+            (sk == "#% increased spell damage" || sk == "#% увеличение урона от чар") &&
+            (mod.TierTag is "T1" or "T2" || (mod.Values.Count > 0 && mod.Values[0] >= 70));
+        var isHighTierMana =
+            !isNonPlayerTarget &&
+            (((sk == "# to maximum mana" || sk == "# к максимуму маны") &&
+              (mod.TierTag is "T1" or "T2" || (mod.Values.Count > 0 && mod.Values[0] >= 135))) ||
+             sk.Contains("increased maximum mana") ||
+             sk.Contains("увеличение максимума маны"));
+        var isExtraDamageRoll =
+            (sk.Contains("gain #% of") && sk.Contains("as extra")) ||
+            sk.Contains("урона в виде дополнительного");
+        var isAdditionalProjectileRoll =
+            sk.Contains("additional arrow") ||
+            sk.Contains("additional projectile") ||
+            (sk.Contains("дополнительн") && (sk.Contains("стрел") || sk.Contains("снаряд")));
+        var isBeltMultiCharm =
+            item.TradeCategory == "accessory.belt" &&
+            (sk.Contains("charm slot") || sk.Contains("ячейки оберег") || sk.Contains("ячеек оберег")) &&
+            mod.Values.Count > 0 && mod.Values[0] >= 2;
+
         var isCoreRoll =
             (!isNonPlayerTarget && (sk.Contains("maximum life") || sk.Contains("максимуму здоровья"))) ||
             (!isNonPlayerTarget && (sk.Contains("energy shield") || sk.Contains("энергетического щита"))) ||
             sk.Contains("to spirit") || sk.Contains("к духу") ||
             sk.Contains("movement speed") || sk.Contains("скорости передвижения") ||
             sk.Contains("level of all") || sk.Contains("уровню всех") ||
+            sk.Contains("more spell") || sk.Contains("больше урона от чар") ||
+            (sk.Contains("больше урона") && sk.Contains("от чар")) ||
+            isHighTierSpellDmg ||
+            isHighTierMana ||
+            isExtraDamageRoll ||
+            isAdditionalProjectileRoll ||
+            isBeltMultiCharm ||
             sk.Contains("critical") || sk.Contains("критического") ||
             sk.Contains("attack speed") || sk.Contains("cast speed") ||
             sk.Contains("скорости атаки") || sk.Contains("скорости сотворения") ||
@@ -1195,8 +1259,6 @@ public static partial class Poe2ClipboardParser
             (item.TradeCategory == "map.tablet" && mod.Domain == ModDomain.Implicit &&
              (sk.Contains("uses remaining") || sk.Contains("use remaining") ||
               sk.Contains("осталось применен") || sk.Contains("осталось заряд") || sk.Contains("использован")));
-
-        mod.IsSmartPriority = isCoreRoll;
 
         // If weapon has DPS, don't check individual local flat/phys%/attack-speed/crit-chance mods by default —
         // they are already factored into weapon DPS / pDPS / eDPS & header properties (Exiled Exchange 2 WEAPON_STATS parity),
@@ -1213,9 +1275,86 @@ public static partial class Poe2ClipboardParser
                                  sk.Contains("attack speed") || sk.Contains("скорости атаки") ||
                                  isLocalCritChance);
 
-        if (!isLocalWeaponRoll && mod.Domain != ModDomain.Rune)
-            mod.IsChecked = isCoreRoll;
+        // Exiled Exchange 2 ARMOUR_STATS parity:
+        // On armour/shield/focus pieces with header defences (AR/EV/ES/Block), local flat & % increased defence mods
+        // are already baked into the @20% Q defence chips (EsChip/ArmourChip/EvasionChip), so don't double-filter them!
+        var isLocalArmourDefenceRoll = IsLocalArmourDefenceMod(mod, item);
+
+        var effectiveSmart = isCoreRoll && !isLocalWeaponRoll && !isLocalArmourDefenceRoll && mod.Domain != ModDomain.Rune;
+        mod.IsSmartPriority = effectiveSmart;
+        mod.IsChecked = effectiveSmart;
     }
+
+    private static bool IsLocalArmourDefenceMod(ParsedItemMod mod, ParsedPoe2Item item)
+    {
+        if (!item.Metrics.HasDefences)
+            return false;
+
+        var cat = item.TradeCategory;
+        if (string.IsNullOrWhiteSpace(cat) ||
+            !cat.StartsWith("armour.", StringComparison.OrdinalIgnoreCase) ||
+            cat.Equals("armour.quiver", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (mod.Domain is ModDomain.Pseudo or ModDomain.Skill or ModDomain.Sanctum)
+            return false;
+
+        var id = mod.MatchedStat?.Id ?? string.Empty;
+        if (!string.IsNullOrEmpty(id))
+        {
+            foreach (var localHash in LocalArmourStatHashes)
+            {
+                if (id.EndsWith(localHash, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        return LocalArmourDefenceSkeletons.Contains(mod.Skeleton);
+    }
+
+    private static readonly string[] LocalArmourStatHashes =
+    [
+        "stat_4052037485", // # to maximum Energy Shield (Local)
+        "stat_4015621042", // #% increased Energy Shield (Local)
+        "stat_3484657501", // # to Armour (Local)
+        "stat_1062208444", // #% increased Armour (Local)
+        "stat_53045048",   // # to Evasion Rating (Local)
+        "stat_124859000",  // #% increased Evasion Rating (Local)
+        "stat_774059442",  // # to maximum Runic Ward (Local)
+        "stat_2481353198", // #% increased Block chance (Local)
+        "stat_3523867985", // #% increased Armour, Evasion and Energy Shield (Local)
+        "stat_3321629045", // #% increased Armour and Energy Shield (Local)
+        "stat_2451402625", // #% increased Armour and Evasion (Local)
+        "stat_1999113864"  // #% increased Evasion and Energy Shield (Local)
+    ];
+
+    private static readonly HashSet<string> LocalArmourDefenceSkeletons = new(StringComparer.Ordinal)
+    {
+        "# to maximum energy shield",
+        "# к максимуму энергетического щита",
+        "#% increased energy shield",
+        "#% увеличение энергетического щита",
+        "# to armour",
+        "# к броне",
+        "#% increased armour",
+        "#% увеличение брони",
+        "# to evasion rating",
+        "# к уклонению",
+        "#% increased evasion rating",
+        "#% увеличение уклонения",
+        "#% increased block chance",
+        "#% увеличение шанса блока",
+        "#% increased armour, evasion and energy shield",
+        "#% увеличение брони, уклонения и энергетического щита",
+        "#% increased armour and energy shield",
+        "#% увеличение брони и энергетического щита",
+        "#% increased armour and evasion",
+        "#% увеличение брони и уклонения",
+        "#% increased evasion and energy shield",
+        "#% увеличение уклонения и энергетического щита"
+    };
 
     private static void SynthesizePseudoMods(ParsedPoe2Item item, TradeMetadataService? metadata, double minRollRatio)
     {
@@ -1283,7 +1422,9 @@ public static partial class Poe2ClipboardParser
                 intel += val;
                 attrTypesCount++;
             }
-            else if (id.EndsWith("stat_1379411836", StringComparison.Ordinal) || sk == "# to all attributes" || sk == "# ко всем характеристикам")
+            else if (id.EndsWith("stat_1379411836", StringComparison.Ordinal) ||
+                     id.EndsWith("stat_2897413282", StringComparison.Ordinal) ||
+                     sk == "# to all attributes" || sk == "# ко всем характеристикам")
             {
                 str += val;
                 dex += val;
@@ -1323,6 +1464,7 @@ public static partial class Poe2ClipboardParser
                      m.Skeleton.Contains("сопротивлению молнии")))
                 {
                     m.IsChecked = false;
+                    m.IsSmartPriority = false;
                 }
             }
         }

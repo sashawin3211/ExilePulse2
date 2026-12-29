@@ -16,7 +16,23 @@ public enum StatScopeTag
     Charm,
     Flask,
     Tablets,
-    GoldPiles
+    GoldPiles,
+    Focus,
+    Staff,
+    Wand,
+    Sceptre,
+    TwoHandMace,
+    Shield,
+    BodyArmour,
+    BodyArmourRune,
+    Gloves,
+    Boots,
+    Amulet,
+    Belt,
+    OverseerTablet,
+    MapOrTablet,
+    UniqueSandstormVisage,
+    UniqueVestigeOfDarkness
 }
 
 public sealed record StatDefinition(
