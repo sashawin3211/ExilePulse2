@@ -162,8 +162,7 @@ public sealed class TradeMetadataService
                         byId[id] = def;
 
                     var grpLower = grpId.ToLowerInvariant();
-                    AddToListMap(byGroupSkel, (grpLower, skel), def);
-                    AddToListMap(bySkel, skel, def);
+                    IndexWithGrammarVariants(byGroupSkel, bySkel, grpLower, skel, def);
 
                     // Index clipped text without PoE 2 trade-only suffixes like "(Local)" / "(На предмете)" / "(Jewel)"
                     var strippedScopeText = StripStatScopeSuffix(text);
@@ -171,10 +170,7 @@ public sealed class TradeMetadataService
                     {
                         var skelStripped = StatTextNormalizer.ToTemplateSkeleton(strippedScopeText);
                         if (!string.IsNullOrWhiteSpace(skelStripped))
-                        {
-                            AddToListMap(byGroupSkel, (grpLower, skelStripped), def);
-                            AddToListMap(bySkel, skelStripped, def);
-                        }
+                            IndexWithGrammarVariants(byGroupSkel, bySkel, grpLower, skelStripped, def);
                     }
 
                     // Handle multiline templates by indexing full normalized lines cleanly too
@@ -183,20 +179,14 @@ public sealed class TradeMetadataService
                         var singleLine = Regex.Replace(text, @"\s+", " ");
                         var skelSingle = StatTextNormalizer.ToTemplateSkeleton(singleLine);
                         if (!string.IsNullOrWhiteSpace(skelSingle) && skelSingle != skel)
-                        {
-                            AddToListMap(byGroupSkel, (grpLower, skelSingle), def);
-                            AddToListMap(bySkel, skelSingle, def);
-                        }
+                            IndexWithGrammarVariants(byGroupSkel, bySkel, grpLower, skelSingle, def);
 
                         var singleStripped = StripStatScopeSuffix(singleLine);
                         if (!string.Equals(singleStripped, singleLine, StringComparison.Ordinal))
                         {
                             var skelSingleStripped = StatTextNormalizer.ToTemplateSkeleton(singleStripped);
                             if (!string.IsNullOrWhiteSpace(skelSingleStripped))
-                            {
-                                AddToListMap(byGroupSkel, (grpLower, skelSingleStripped), def);
-                                AddToListMap(bySkel, skelSingleStripped, def);
-                            }
+                                IndexWithGrammarVariants(byGroupSkel, bySkel, grpLower, skelSingleStripped, def);
                         }
                     }
                 }
@@ -260,11 +250,32 @@ public sealed class TradeMetadataService
                     return SelectTopCandidates(list2, tradeCategory, itemHint);
             }
 
-            // Plural/singular normalization fallback for Tablet / Expedition mods ("uses remaining" vs "use remaining", "remnants" vs "remnant")
-            foreach (var variant in GetPluralFallbackVariants(skeleton))
+            // Plural/singular/"an additional" <-> "# additional" normalization fallback for Tablet / Map / Equipment mods
+            foreach (var variant in ExpandSkeletonGrammarVariants(skeleton))
             {
                 if (_statsByGroupSkeleton.TryGetValue((group, variant), out var varList) && varList.Count > 0)
                     return SelectTopCandidates(varList, tradeCategory, itemHint);
+            }
+
+            // On Tablets / Waystones / Logbooks, some tooltips omit trailing " in map" / " на карте" while GGG stats_en/ru includes it
+            if (tradeCategory is "map.tablet" or "map.waystone" or "map.logbook")
+            {
+                if (!skeleton.EndsWith(" in map", StringComparison.Ordinal) && !skeleton.Any(c => c >= 'а' && c <= 'я'))
+                {
+                    foreach (var variant in ExpandSkeletonGrammarVariants(skeleton + " in map"))
+                    {
+                        if (_statsByGroupSkeleton.TryGetValue((group, variant), out var mapList) && mapList.Count > 0)
+                            return SelectTopCandidates(mapList, tradeCategory, itemHint);
+                    }
+                }
+                else if (skeleton.Any(c => c >= 'а' && c <= 'я') && !skeleton.Contains("на карте", StringComparison.Ordinal))
+                {
+                    foreach (var variant in ExpandSkeletonGrammarVariants(skeleton + " на карте"))
+                    {
+                        if (_statsByGroupSkeleton.TryGetValue((group, variant), out var mapRuList) && mapRuList.Count > 0)
+                            return SelectTopCandidates(mapRuList, tradeCategory, itemHint);
+                    }
+                }
             }
 
             // Strict domain contract: Explicit NEVER falls back to implicit, enchant, rune, or skill!
@@ -448,6 +459,8 @@ public sealed class TradeMetadataService
             lower.Contains("chance to be inflicted with") ||
             lower.Contains("damage from blocked hits") ||
             lower.Contains("costs #% increased tribute") ||
+            lower.Contains("повышение стоимости в дани") ||
+            lower.Contains("стоит увеличенное на #% количество дани") ||
             lower.Contains("require # additional enemies") ||
             lower.Contains("less recovery rate") ||
             lower.Contains("меньше скорости восстановления") ||
@@ -460,21 +473,188 @@ public sealed class TradeMetadataService
         return StatBetterDirection.PositiveRoll;
     }
 
-    private static IEnumerable<string> GetPluralFallbackVariants(string skeleton)
+    private static void IndexWithGrammarVariants(
+        Dictionary<(string Group, string Skeleton), List<StatDefinition>> byGroupSkel,
+        Dictionary<string, List<StatDefinition>> bySkel,
+        string grpLower,
+        string skeleton,
+        StatDefinition def)
     {
-        if (skeleton.Contains("uses remaining", StringComparison.Ordinal))
-            yield return skeleton.Replace("uses remaining", "use remaining", StringComparison.Ordinal);
-        else if (skeleton.Contains("use remaining", StringComparison.Ordinal))
-            yield return skeleton.Replace("use remaining", "uses remaining", StringComparison.Ordinal);
-
-        if (skeleton.Contains("remnants", StringComparison.Ordinal))
-            yield return skeleton.Replace("remnants", "remnant", StringComparison.Ordinal);
-        else if (skeleton.Contains("remnant", StringComparison.Ordinal))
-            yield return skeleton.Replace("remnant", "remnants", StringComparison.Ordinal);
-
-        if (skeleton.Contains("реликт ", StringComparison.Ordinal))
-            yield return skeleton.Replace("реликт ", "реликты ", StringComparison.Ordinal);
+        foreach (var v in ExpandSkeletonGrammarVariants(skeleton))
+        {
+            AddToListMap(byGroupSkel, (grpLower, v), def);
+            AddToListMap(bySkel, v, def);
+        }
     }
+
+    private static readonly Regex EnAnAdditionalPhraseRegex = new(
+        @"\ban additional ([a-z]+(?:\s+[a-z]+){0,3}?)(?=\s+(?:in|on|to|for|from|when|while|after|before|at|of|with|around|per|that|which)\b|$|[,\.])",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EnHashNounPhraseRegex = new(
+        @"# ((?:(?:additional|extra|buried|vaal|unearthed|sinister|random|rare|magic|unique|blue|red|green|grasping|wind|cold|fire|chaos|endurance|frenzy|power|cooldown|charm|skill|prefix|suffix|clasped|azmeri|verisium|bloodbound|rogue|summoning|hiveborn)\s+){0,3})([a-z]+)\b",
+        RegexOptions.Compiled);
+
+    private static IEnumerable<string> ExpandSkeletonGrammarVariants(string skeleton)
+    {
+        var yielded = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>();
+
+        void Enqueue(string s)
+        {
+            if (!string.IsNullOrWhiteSpace(s) && yielded.Add(s))
+                queue.Enqueue(s);
+        }
+
+        Enqueue(skeleton);
+        if (skeleton.Contains('ё'))
+            Enqueue(skeleton.Replace('ё', 'е'));
+
+        while (queue.Count > 0 && yielded.Count < 24)
+        {
+            var cur = queue.Dequeue();
+            yield return cur;
+
+            // 1. Direct common PoE 2 EN singular <-> plural phrases
+            foreach (var (a, b) in EnSingularPluralPairs)
+            {
+                if (cur.Contains(a, StringComparison.Ordinal))
+                    Enqueue(cur.Replace(a, b, StringComparison.Ordinal));
+                if (cur.Contains(b, StringComparison.Ordinal))
+                    Enqueue(cur.Replace(b, a, StringComparison.Ordinal));
+            }
+
+            // 2. "an additional <noun phrase>" -> "# additional <pluralized phrase>" & "# additional <singular phrase>"
+            var anMatch = EnAnAdditionalPhraseRegex.Match(cur);
+            if (anMatch.Success)
+            {
+                var phrase = anMatch.Groups[1].Value;
+                var pluralPhrase = PluralizeLastEnglishWord(phrase);
+                Enqueue(cur[..anMatch.Index] + "# additional " + pluralPhrase + cur[(anMatch.Index + anMatch.Length)..]);
+                if (!string.Equals(pluralPhrase, phrase, StringComparison.Ordinal))
+                    Enqueue(cur[..anMatch.Index] + "# additional " + phrase + cur[(anMatch.Index + anMatch.Length)..]);
+            }
+
+            // 3. "# [adjectives] <noun>" -> singularize & pluralize head noun (e.g. "# additional clasped hand(s)", "# additional arrows" -> "an additional arrow")
+            foreach (Match hm in EnHashNounPhraseRegex.Matches(cur))
+            {
+                var adjs = hm.Groups[1].Value;
+                var noun = hm.Groups[2].Value;
+                if (noun is "in" or "on" or "to" or "of" or "for" or "per" or "and" or "or" or "with" or "from" or "at" or "by" or "as")
+                    continue;
+
+                var plural = PluralizeEnglishNoun(noun);
+                var singular = SingularizeEnglishNoun(noun);
+
+                if (!string.Equals(plural, noun, StringComparison.Ordinal))
+                    Enqueue(cur[..hm.Index] + "# " + adjs + plural + cur[(hm.Index + hm.Length)..]);
+                if (!string.Equals(singular, noun, StringComparison.Ordinal))
+                    Enqueue(cur[..hm.Index] + "# " + adjs + singular + cur[(hm.Index + hm.Length)..]);
+
+                if (adjs.StartsWith("additional ", StringComparison.Ordinal))
+                {
+                    var restAdjs = adjs["additional ".Length..];
+                    Enqueue(cur[..hm.Index] + "an additional " + restAdjs + singular + cur[(hm.Index + hm.Length)..]);
+                }
+            }
+
+            // 4. Russian PoE 2 Tablet / Map / Equipment numeral inflection pairs ("1 раз" -> "# раз" vs "2 раза" -> "# раза", etc.)
+            foreach (var (ruA, ruB) in RuInflectionPairs)
+            {
+                if (cur.Contains(ruA, StringComparison.Ordinal))
+                    Enqueue(cur.Replace(ruA, ruB, StringComparison.Ordinal));
+                if (cur.Contains(ruB, StringComparison.Ordinal))
+                    Enqueue(cur.Replace(ruB, ruA, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    private static string PluralizeLastEnglishWord(string phrase)
+    {
+        var idx = phrase.LastIndexOf(' ');
+        if (idx < 0)
+            return PluralizeEnglishNoun(phrase);
+        return phrase[..(idx + 1)] + PluralizeEnglishNoun(phrase[(idx + 1)..]);
+    }
+
+    private static string PluralizeEnglishNoun(string word)
+    {
+        if (string.IsNullOrEmpty(word) || word.EndsWith("ss", StringComparison.Ordinal))
+            return word.EndsWith("ss", StringComparison.Ordinal) ? word + "es" : word;
+        if (word.EndsWith("ies", StringComparison.Ordinal) ||
+            word.EndsWith("xes", StringComparison.Ordinal) ||
+            word.EndsWith("ches", StringComparison.Ordinal) ||
+            word.EndsWith("shes", StringComparison.Ordinal) ||
+            word.EndsWith("sses", StringComparison.Ordinal))
+            return word;
+        if (word.EndsWith('s'))
+            return word;
+        if (word.EndsWith('y') && word.Length > 2 && !"aeiou".Contains(word[^2]))
+            return word[..^1] + "ies";
+        if (word.EndsWith('x') || word.EndsWith("ch", StringComparison.Ordinal) || word.EndsWith("sh", StringComparison.Ordinal))
+            return word + "es";
+        return word + "s";
+    }
+
+    private static string SingularizeEnglishNoun(string word)
+    {
+        if (string.IsNullOrEmpty(word) || word.Length <= 3 || word.EndsWith("ss", StringComparison.Ordinal))
+            return word;
+        if (word.EndsWith("ies", StringComparison.Ordinal) && word.Length > 4)
+            return word[..^3] + "y";
+        if (word.EndsWith("sses", StringComparison.Ordinal) ||
+            word.EndsWith("xes", StringComparison.Ordinal) ||
+            word.EndsWith("ches", StringComparison.Ordinal) ||
+            word.EndsWith("shes", StringComparison.Ordinal))
+            return word[..^2];
+        if (word.EndsWith('s') && !word.EndsWith("us", StringComparison.Ordinal) && !word.EndsWith("is", StringComparison.Ordinal))
+            return word[..^1];
+        return word;
+    }
+
+    private static readonly (string A, string B)[] EnSingularPluralPairs =
+    [
+        ("use remaining", "uses remaining"),
+        ("every second", "every # seconds"),
+        ("for # second", "for # seconds"),
+        ("past # second", "past # seconds"),
+        ("# second ", "# seconds "),
+        ("# time ", "# times "),
+        ("# metre ", "# metres "),
+        ("# prefix modifier allowed", "# prefix modifiers allowed"),
+        ("# suffix modifier allowed", "# suffix modifiers allowed"),
+        ("a bloodbound feeder", "# bloodbound feeders"),
+        ("the first unearthed runic monster will be a rare monster", "the first # unearthed runic monsters will be rare monsters")
+    ];
+
+    private static readonly (string A, string B)[] RuInflectionPairs =
+    [
+        ("дополнительно # раз", "дополнительно # раза"),
+        ("дополнительно # раза", "дополнительно # раз(-а)"),
+        ("еще # раз", "еще # раза"),
+        ("еще # раза", "еще # раз(-а)"),
+        ("# реликт ", "# реликта "),
+        ("# реликта ", "# реликтов "),
+        ("# реликт ", "# реликта(-ов) "),
+        ("# реликты ", "# реликт "),
+        ("дополнительный алтарь", "дополнительных алтарей: #"),
+        ("дополнительную сущность", "дополнительные сущности: #"),
+        ("дополнительные сущности: #", "дополнительных сущностей: #"),
+        ("дополнительный ларец", "дополнительных ларцов: #"),
+        ("дополнительного духа азмири", "дополнительных духов азмири: #"),
+        ("дополнительного редкого монстра", "дополнительных редких монстров: #"),
+        ("дополнительных редких монстров: #", "# дополнительных редких монстров"),
+        ("# дополнительный особый сундук", "дополнительных особых сундуков: #"),
+        ("# дополнительный особый сундук", "# дополнительных особых сундука(-ов)"),
+        ("# дополнительная группа ", "# дополнительные группы "),
+        ("на # секунду", "на # секунды"),
+        ("на # секунды", "на # секунд"),
+        ("на # секунды", "на # секунд(-ы)"),
+        ("дополнительно # секунду", "дополнительно # секунды"),
+        ("дополнительно # секунды", "дополнительно # секунд(-ы)"),
+        ("выпускают дополнительную стрелу", "выпускают дополнительных стрел: #"),
+        ("наложить дополнительное проклятие", "наложить дополнительных проклятий: #")
+    ];
 
     public StatDefinition? MatchModAnyDomain(string skeleton, string? tradeCategory = null)
     {

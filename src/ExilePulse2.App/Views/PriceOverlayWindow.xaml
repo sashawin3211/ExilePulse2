@@ -466,7 +466,7 @@
                                           Style="{StaticResource AppleFilterCapsuleToggle}"
                                           ToolTip="Клик — переключить Rarity фильтр" />
 
-                            <Border Visibility="{Binding IlvlChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding IlvlChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding IlvlChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" ToolTip="Min iLvl (Колёсико ±1, Shift ±5, ПКМ — очистить)" />
@@ -475,77 +475,77 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Visibility="{Binding QualityChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding QualityChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding QualityChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Visibility="{Binding SocketsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding SocketsChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding SocketsChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" ToolTip="Гнёзда (Augmentable Sockets): клик — вкл/выкл" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" ToolTip="Мин. гнёзд (2 или 3; колёсико ±1, ПКМ — очистить)" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Visibility="{Binding DpsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding DpsChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding DpsChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
-                            <Border Visibility="{Binding PdpsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding PdpsChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding PdpsChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
-                            <Border Visibility="{Binding EdpsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EdpsChip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
-                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
-                                </StackPanel>
-                            </Border>
-
-                            <Border Visibility="{Binding ArmourChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding ArmourChip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
-                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
-                                </StackPanel>
-                            </Border>
-                            <Border Visibility="{Binding EvasionChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EvasionChip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
-                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
-                                </StackPanel>
-                            </Border>
-                            <Border Visibility="{Binding EsChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EsChip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
-                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
-                                </StackPanel>
-                            </Border>
-                            <Border Visibility="{Binding SpiritChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding SpiritChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EdpsChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Visibility="{Binding WaystoneChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding WaystoneChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding ArmourChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
-                            <Border Visibility="{Binding GemLevelChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding GemLevelChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EvasionChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
                                 </StackPanel>
                             </Border>
-                            <Border Visibility="{Binding StockChip.IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding StockChip}">
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding EsChip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
+                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
+                                </StackPanel>
+                            </Border>
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding SpiritChip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
+                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding WaystoneChip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
+                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
+                                </StackPanel>
+                            </Border>
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding GemLevelChip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
+                                    <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />
+                                </StackPanel>
+                            </Border>
+                            <Border Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}" Style="{StaticResource AppleNumericCapsuleBorder}" DataContext="{Binding StockChip}">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton Content="{Binding Name}" IsChecked="{Binding IsActive}" Style="{StaticResource AppleFilterChipLabelToggle}" />
                                     <TextBox Tag="Min" Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleChipNumInput}" PreviewMouseDown="FilterChipInput_PreviewMouseDown" PreviewMouseRightButtonDown="FilterChipInput_PreviewMouseRightButtonDown" PreviewMouseWheel="FilterChipInput_PreviewMouseWheel" />

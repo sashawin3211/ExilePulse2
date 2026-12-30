@@ -1511,10 +1511,12 @@ public sealed class OverlayViewModel : ObservableBase
         UpdateFilterNameLabel();
 
         // Filter chips (EE2 FilterBtnNumeric / FilterBtnLogical)
+        // Auto-enable iLvl on Normal crafting bases / Normal blank Tablets (iLvl >= 78) and Logbooks (monster area level),
+        // NOT on already-rolled Magic/Rare Tablets where iLvl >= 82 artificially filters out 95% of identical T1 rolled Tablets!
         var isNormalBaseOrTablet = item.Rarity == Poe2ItemRarity.Normal && !item.IsCurrencyOrExchange;
         var showIlvl = item.ItemLevel > 0 && !item.IsCurrencyOrExchange && item.Rarity != Poe2ItemRarity.Gem;
-        var activeIlvl = (item.TradeCategory is "map.tablet" or "map.logbook" && item.ItemLevel >= 78) ||
-                         (isNormalBaseOrTablet && item.ItemLevel >= 80);
+        var activeIlvl = (item.TradeCategory == "map.logbook" && item.ItemLevel >= 78) ||
+                         (isNormalBaseOrTablet && item.ItemLevel >= (item.TradeCategory == "map.tablet" ? 78 : 80));
         IlvlChip.ConfigureSilent(showIlvl, activeIlvl, item.ItemLevel > 0 ? item.ItemLevel : null, null);
 
         QualityChip.ConfigureSilent(
@@ -2401,9 +2403,10 @@ public sealed class OverlayViewModel : ObservableBase
                 ? (vm.Model.Values[0] + vm.Model.Values[1]) * 0.5
                 : vm.Model.Values[0];
 
+            var isDiscrete = Poe2ClipboardParser.IsDiscreteSmallMod(vm.Model, _currentItem?.TradeCategory, val);
             if (vm.Model.BetterDirection == StatBetterDirection.NegativeRoll)
             {
-                var maxVal = ratio >= 0.999
+                var maxVal = isDiscrete || ratio >= 0.999
                     ? val
                     : (val >= 0 ? Math.Ceiling(val * (2.0 - ratio)) : Math.Ceiling(val * ratio));
                 vm.SetFilterMinSilent(null);
@@ -2412,7 +2415,7 @@ public sealed class OverlayViewModel : ObservableBase
             else if (val > 0)
             {
                 vm.SetFilterMaxSilent(null);
-                vm.SetFilterMinSilent(ratio >= 0.999 ? val : Math.Floor(val * ratio));
+                vm.SetFilterMinSilent(isDiscrete || ratio >= 0.999 ? val : Math.Floor(val * ratio));
             }
         }
         _suppressAutoSearch = false;

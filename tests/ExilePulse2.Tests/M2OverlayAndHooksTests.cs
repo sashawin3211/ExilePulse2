@@ -2162,4 +2162,162 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         Assert.Equal("securable", ovm.ListingStatus);
         Assert.Equal("⚡ Instant", ovm.ListingStatusDisplay);
     }
+
+    [Fact]
+    public async Task RareRitualTablet_MatchesAnAdditionalTimePlural_ChecksAllBeneficialMods_KeepsDiscreteMin2_DisablesIlvl_AndHidesNinjaBlankQuote()
+    {
+        var dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "leagues_en.json"),
+            """{"result":[{"id":"Conquerors of Wraeclast","realm":"poe2","text":"Conquerors of Wraeclast"}]}""");
+        File.WriteAllText(Path.Combine(dir, "static_en.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "items_en.json"),
+            """{"result":[{"id":"map","label":"Maps","entries":[{"type":"Ritual Precursor Tablet"}]}]}""");
+        File.WriteAllText(Path.Combine(dir, "items_ru.json"),
+            """{"result":[{"id":"map","label":"Карты","entries":[{"type":"Плитка Предтеч Ритуала"}]}]}""");
+        File.WriteAllText(Path.Combine(dir, "stats_en.json"),
+            """
+            {"result":[
+              {"id":"implicit","label":"Implicit","entries":[
+                {"id":"implicit.stat_3166002380","text":"Adds Ritual Altars to a Map \n# use remaining","type":"implicit"}
+              ]},
+              {"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_2306002879","text":"#% increased Rarity of Items found in Map","type":"explicit"},
+                {"id":"explicit.stat_57434274","text":"#% increased Experience gain in Map","type":"explicit"},
+                {"id":"explicit.stat_120737942","text":"Ritual Altars in Map allow rerolling Favours an additional time","type":"explicit"},
+                {"id":"explicit.stat_159726667","text":"Monsters Sacrificed at Ritual Altars in Map grant #% increased Tribute","type":"explicit"},
+                {"id":"explicit.stat_2282052746","text":"Rerolling Favours at Ritual Altars in Map costs #% increased Tribute","type":"explicit"},
+                {"id":"explicit.stat_1468737867","text":"Map contains an additional Shrine","type":"explicit"},
+                {"id":"explicit.stat_2224050171","text":"Breaches in Map contain # additional Clasped Hand","type":"explicit"},
+                {"id":"explicit.stat_999111222","text":"Bow Attacks fire # additional Arrows","type":"explicit"}
+              ]}
+            ]}
+            """);
+        File.WriteAllText(Path.Combine(dir, "stats_ru.json"),
+            """
+            {"result":[
+              {"id":"implicit","label":"Implicit","entries":[
+                {"id":"implicit.stat_3166002380","text":"Добавляет алтари Ритуала на карту\nОсталось зарядов - #","type":"implicit"}
+              ]},
+              {"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_120737942","text":"Алтари Ритуала на карте позволяют обновить награды дополнительно 1 раз","type":"explicit"}
+              ]}
+            ]}
+            """);
+
+        var meta = new TradeMetadataService(dir);
+        await meta.InitializeAsync();
+
+        var snap = new NinjaExchangeSnapshot
+        {
+            League = "Conquerors of Wraeclast",
+            FetchedUtc = DateTime.UtcNow,
+            ExaltedPerDivine = 300.0,
+            ChaosPerDivine = 26.0,
+            AllQuotes =
+            [
+                new NinjaItemQuote { Id = "ritual-precursor-tablet", Name = "Ritual Precursor Tablet", Category = "PrecursorTablets", ExaltedValue = 212.0, ChaosValue = 8.06, DivineValue = 0.7 }
+            ]
+        };
+        File.WriteAllText(Path.Combine(dir, "ninja_poe2_v2_Conquerors of Wraeclast.json"), JsonSerializer.Serialize(snap));
+        var ninja = new PoeNinjaExchangeService(dir);
+        await ninja.RefreshAsync("Conquerors of Wraeclast");
+
+        // 1. User's exact 5-mod T1 Rare Ritual Precursor Tablet at DefaultMinRollRatio = 0.98 (±2%)
+        const string rareRitualTablet =
+            """
+            Item Class: Tablets
+            Rarity: Rare
+            Vortex Slab
+            Ritual Precursor Tablet
+            --------
+            Item Level: 82
+            --------
+            Adds Ritual Altars to a Map
+            10 uses remaining (implicit)
+            --------
+            { Prefix Modifier "Collector's" (Tier: 1) }
+            10(8-10)% increased Rarity of Items found in Map
+            { Prefix Modifier "Scholar's" (Tier: 1) }
+            18(15-20)% increased Experience gain in Map
+            { Suffix Modifier "of Indulgence" (Tier: 1) }
+            Ritual Altars in Map allow rerolling Favours 2(1-2) additional times
+            { Suffix Modifier "of Tribute" (Tier: 1) }
+            Monsters Sacrificed at Ritual Altars in Map grant 25(20-25)% increased Tribute
+            """;
+
+        var cfg = new AppConfig { DefaultMinRollRatio = 0.98, SmartInitialSearch = true };
+        var parsed = Poe2ClipboardParser.Parse(rareRitualTablet, meta, cfg.DefaultMinRollRatio);
+        Assert.Equal("map.tablet", parsed.TradeCategory);
+        Assert.Equal(5, parsed.Mods.Count);
+        Assert.All(parsed.Mods, m =>
+        {
+            Assert.NotNull(m.MatchedStat);
+            Assert.True(m.IsChecked);
+            Assert.True(m.IsSmartPriority);
+        });
+
+        var rerollMod = parsed.Mods.Single(m => m.MatchedStat?.Id == "explicit.stat_120737942");
+        Assert.Equal(2.0, rerollMod.FilterMin); // Discrete count 2 MUST stay 2 (NOT floor(2 * 0.98) = 1!)
+
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"rtab1","total":3,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(cfg, meta, ninja, client, _ => { }, () => { });
+
+        await vm.LoadItemAsync(parsed, forcePinned: true);
+
+        Assert.Equal(0, vm.UnmatchedModsCount);
+        Assert.False(vm.IlvlChip.IsActive); // iLvl 82 MUST NOT be auto-enabled on rolled Rare/Magic Tablets!
+        Assert.False(vm.HasNinjaQuote);     // Blank white base quote (212 ex) MUST NOT pollute rolled Rare Tablet!
+
+        // Switching roll tolerance to ±15% keeps discrete "10 uses remaining" = 10 and "2 additional times" = 2!
+        vm.Roll15Command.Execute(null);
+        Assert.Equal("10", vm.Mods.Single(m => m.Model.MatchedStat?.Id == "implicit.stat_3166002380").FilterMinText);
+        Assert.Equal("2", vm.Mods.Single(m => m.Model.MatchedStat?.Id == "explicit.stat_120737942").FilterMinText);
+        vm.CancelPendingWork();
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var q = doc.RootElement.GetProperty("query");
+            Assert.Equal("securable", q.GetProperty("status").GetProperty("option").GetString());
+            var tf = q.GetProperty("filters").GetProperty("type_filters").GetProperty("filters");
+            Assert.False(tf.TryGetProperty("ilvl", out _));
+            Assert.Equal(5, q.GetProperty("stats")[0].GetProperty("filters").GetArrayLength());
+        }
+
+        // 2. Downside Tablet mod ("costs #% increased Tribute"), Russian "2 раза", other pluralized Tablet mods, and "+1 an additional Arrow"
+        Assert.Equal("explicit.stat_120737942", meta.MatchMod("алтари ритуала на карте позволяют обновить награды дополнительно # раза", ModDomain.Explicit, "map.tablet")?.Id);
+        Assert.Equal("explicit.stat_1468737867", meta.MatchMod("map contains # additional shrines", ModDomain.Explicit, "map.waystone")?.Id);
+        Assert.Equal("explicit.stat_2224050171", meta.MatchMod("breaches in map contain # additional clasped hands", ModDomain.Explicit, "map.tablet")?.Id);
+
+        const string bow1Arrow =
+            """
+            Item Class: Bows
+            Rarity: Rare
+            Wind Gale
+            Gemini Bow
+            --------
+            Item Level: 82
+            --------
+            Bow Attacks fire an additional Arrow
+            """;
+        var parsedBow = Poe2ClipboardParser.Parse(bow1Arrow, meta, 0.85);
+        var arrowMod = Assert.Single(parsedBow.Mods);
+        Assert.Equal("explicit.stat_999111222", arrowMod.MatchedStat?.Id);
+        Assert.True(arrowMod.IsChecked);
+        Assert.Equal(1.0, arrowMod.FilterMin);
+
+        // 3. XAML regression guard: numeric chip Borders bind Visibility="{Binding IsVisible}" (never XxxChip.IsVisible inside XxxChip DataContext!)
+        var overlayXaml = File.ReadAllText(Path.Combine(GetPoe2PriceCheckerRoot(), "src", "ExilePulse2.App", "Views", "PriceOverlayWindow.xaml"));
+        Assert.DoesNotContain("Chip.IsVisible", overlayXaml, StringComparison.Ordinal);
+    }
 }

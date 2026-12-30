@@ -326,6 +326,11 @@ public static partial class Poe2ClipboardParser
 
                 var matched = matchedCandidates.Count > 0 ? matchedCandidates[0] : null;
 
+                // If item text used singular word-form for 1 ("an additional Arrow", "выпускают дополнительную стрелу")
+                // while GGG's stat template takes a numeric '#' parameter ("# additional Arrows"), synthesize value = 1.
+                if (vals.Count == 0 && matched != null && matched.Skeleton.Contains('#') && !isUnscalable)
+                    vals.Add(1.0);
+
                 if (isNegated)
                 {
                     for (var vi = 0; vi < vals.Count; vi++)
@@ -1130,6 +1135,49 @@ public static partial class Poe2ClipboardParser
         return string.Empty;
     }
 
+    public static bool IsDiscreteSmallMod(ParsedItemMod mod, string? tradeCategory, double val)
+    {
+        var isUsesRemaining = tradeCategory == "map.tablet" &&
+                              (mod.Skeleton.Contains("uses remaining", StringComparison.Ordinal) ||
+                               mod.Skeleton.Contains("use remaining", StringComparison.Ordinal) ||
+                               mod.Skeleton.Contains("осталось применен", StringComparison.Ordinal) ||
+                               mod.Skeleton.Contains("осталось заряд", StringComparison.Ordinal) ||
+                               mod.Skeleton.Contains("использован", StringComparison.Ordinal));
+        if (isUsesRemaining)
+            return true;
+
+        if (Math.Abs(val - Math.Round(val)) >= 0.001 || Math.Abs(val) < 1 || Math.Abs(val) > 5)
+            return false;
+
+        if (mod.Skeleton.Contains('%'))
+            return false;
+
+        // On Tablets / Waystones / Logbooks, every non-percentage integer roll 1..5
+        // (e.g. "2 additional times", "2 additional Shrines", "3 additional Clasped Hands", "2 Remnants") is discrete!
+        if (tradeCategory is "map.tablet" or "map.waystone" or "map.logbook")
+            return true;
+
+        var sk = mod.Skeleton;
+        return mod.CleanText.Contains("Level", StringComparison.OrdinalIgnoreCase) ||
+               mod.CleanText.Contains("уровн", StringComparison.OrdinalIgnoreCase) ||
+               sk.Contains("additional ", StringComparison.Ordinal) ||
+               sk.Contains("дополнительн", StringComparison.Ordinal) ||
+               sk.Contains("projectile", StringComparison.Ordinal) ||
+               sk.Contains("стрел", StringComparison.Ordinal) ||
+               sk.Contains("снаряд", StringComparison.Ordinal) ||
+               sk.Contains("charm slot", StringComparison.Ordinal) ||
+               sk.Contains("ячейки оберег", StringComparison.Ordinal) ||
+               sk.Contains("ячеек оберег", StringComparison.Ordinal) ||
+               sk.Contains("remnant", StringComparison.Ordinal) ||
+               sk.Contains("реликт", StringComparison.Ordinal) ||
+               sk.Contains("socket", StringComparison.Ordinal) ||
+               sk.Contains("гнезд", StringComparison.Ordinal) ||
+               sk.Contains("curse", StringComparison.Ordinal) ||
+               sk.Contains("проклят", StringComparison.Ordinal) ||
+               sk.Contains("cooldown use", StringComparison.Ordinal) ||
+               mod.CleanText.Contains("Maximum", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void AssignDefaultFilterAndCheckState(ParsedItemMod mod, ParsedPoe2Item item, double minRollRatio)
     {
         var isUsesRemaining = item.TradeCategory == "map.tablet" &&
@@ -1147,19 +1195,7 @@ public static partial class Poe2ClipboardParser
             var val = isRangePair
                 ? (mod.Values[0] + mod.Values[1]) * 0.5
                 : mod.Values[0];
-            // Discrete / small integer rolls like "+2 to Level of all Projectile Skills", "Has 2 Charm Slots", "+2 additional Arrows", or "# uses remaining" on Tablets
-            var isDiscreteSmall = isUsesRemaining ||
-                                  (Math.Abs(val - Math.Round(val)) < 0.001 && Math.Abs(val) <= 5 &&
-                                   (mod.CleanText.Contains("Level", StringComparison.OrdinalIgnoreCase) ||
-                                    mod.CleanText.Contains("уровн", StringComparison.OrdinalIgnoreCase) ||
-                                    mod.CleanText.Contains("Projectiles", StringComparison.OrdinalIgnoreCase) ||
-                                    mod.CleanText.Contains("additional Arrow", StringComparison.OrdinalIgnoreCase) ||
-                                    mod.CleanText.Contains("additional Projectile", StringComparison.OrdinalIgnoreCase) ||
-                                    (mod.CleanText.Contains("дополнительн", StringComparison.OrdinalIgnoreCase) &&
-                                     (mod.CleanText.Contains("стрел", StringComparison.OrdinalIgnoreCase) ||
-                                      mod.CleanText.Contains("снаряд", StringComparison.OrdinalIgnoreCase))) ||
-                                    mod.CleanText.Contains("Charm Slot", StringComparison.OrdinalIgnoreCase) ||
-                                    mod.CleanText.Contains("Maximum", StringComparison.OrdinalIgnoreCase)));
+            var isDiscreteSmall = IsDiscreteSmallMod(mod, item.TradeCategory, val);
 
             var tol = Math.Max(0.0, 1.0 - minRollRatio);
             if (mod.BetterDirection == StatBetterDirection.NegativeRoll)
@@ -1208,12 +1244,21 @@ public static partial class Poe2ClipboardParser
         var isNonPlayerTarget = sk.Contains("minion") || sk.Contains("shade") || sk.Contains("totem") ||
                                 sk.Contains("monster") || sk.Contains("ally") || sk.Contains("allies") ||
                                 sk.Contains("приспешн") || sk.Contains("тени") || sk.Contains("тотем");
+        // On Precursor Tablets (max 2 prefixes + 2 suffixes), every beneficial explicit mod defines the Tablet's value
+        // (Ritual rerolls/Tribute/Omens, Breach density/Hands/Splinters, Delirium fog/Mirrors, Expedition Remnants/Runic,
+        //  Abyss/Overseer/Irradiated/Quantity/Rarity/Pack Size/Experience), while downside mods (NegativeRoll) stay unchecked!
+        var isBeneficialTabletExplicit =
+            item.TradeCategory == "map.tablet" &&
+            mod.MatchedStat != null &&
+            mod.Domain is ModDomain.Explicit or ModDomain.Fractured or ModDomain.Desecrated or ModDomain.Crafted or ModDomain.Enchant &&
+            mod.BetterDirection != StatBetterDirection.NegativeRoll;
         var isEndgameExpeditionOrMapRoll =
-            (item.TradeCategory is "map.tablet" or "map.logbook" or "map.waystone") &&
-            (sk.Contains("expedition") || sk.Contains("remnant") || sk.Contains("runic monster") ||
-             sk.Contains("logbook") || sk.Contains("verisium") ||
-             sk.Contains("экспедиц") || sk.Contains("реликт") || sk.Contains("руническ") ||
-             sk.Contains("журнал") || sk.Contains("веризи"));
+            isBeneficialTabletExplicit ||
+            ((item.TradeCategory is "map.logbook" or "map.waystone") &&
+             (sk.Contains("expedition") || sk.Contains("remnant") || sk.Contains("runic monster") ||
+              sk.Contains("logbook") || sk.Contains("verisium") ||
+              sk.Contains("экспедиц") || sk.Contains("реликт") || sk.Contains("руническ") ||
+              sk.Contains("журнал") || sk.Contains("веризи")));
 
         var isHighTierSpellDmg =
             (sk == "#% increased spell damage" || sk == "#% увеличение урона от чар") &&

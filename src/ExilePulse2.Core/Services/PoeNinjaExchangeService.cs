@@ -390,17 +390,21 @@ public sealed class PoeNinjaExchangeService
                 return true;
         }
 
-        // 3. Direct name / baseType lookup (Currency, Runes, SoulCores, Idols, Talismans, Essences, Fragments, Lineage Support, etc.)
-        foreach (var cand in new[] { item.EffectiveSearchName, item.EffectiveSearchBaseType, item.Name, item.BaseType })
+        // 3. Direct name / baseType lookup (Currency, Runes, SoulCores, Idols, Talismans, Essences, Fragments, Lineage Support, Normal bases, etc.)
+        //    Never match Magic/Rare rolled items (like 4-mod Rare Precursor Tablets) to blank Normal base quotes!
+        if (item.Rarity is not (Poe2ItemRarity.Rare or Poe2ItemRarity.Magic))
         {
-            if (string.IsNullOrWhiteSpace(cand))
-                continue;
-
-            var trimmed = cand.Trim();
-            if (snap.QuotesByName.TryGetValue(trimmed, out quote!) ||
-                snap.QuotesById.TryGetValue(trimmed, out quote!))
+            foreach (var cand in new[] { item.EffectiveSearchName, item.EffectiveSearchBaseType, item.Name, item.BaseType })
             {
-                return true;
+                if (string.IsNullOrWhiteSpace(cand))
+                    continue;
+
+                var trimmed = cand.Trim();
+                if (snap.QuotesByName.TryGetValue(trimmed, out quote!) ||
+                    snap.QuotesById.TryGetValue(trimmed, out quote!))
+                {
+                    return true;
+                }
             }
         }
 
