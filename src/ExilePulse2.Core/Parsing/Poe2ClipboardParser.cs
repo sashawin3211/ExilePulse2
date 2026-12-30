@@ -891,9 +891,13 @@ public static partial class Poe2ClipboardParser
         {
             if (l.Contains("(implicit)", StringComparison.OrdinalIgnoreCase) ||
                 l.Contains("(enchant)", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("(enhancement)", StringComparison.OrdinalIgnoreCase) ||
                 l.Contains("(rune)", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("(added rune)", StringComparison.OrdinalIgnoreCase) ||
                 l.Contains("(собственное)", StringComparison.OrdinalIgnoreCase) ||
-                l.Contains("(руна)", StringComparison.OrdinalIgnoreCase))
+                l.Contains("(улучшение)", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("(руна)", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("(добавленная руна)", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -951,8 +955,10 @@ public static partial class Poe2ClipboardParser
             domain = ModDomain.Crafted;
         }
 
-        // Corrupted Modifier / Улучшение от осквернения -> Enchant (never Desecrated!)
-        if (modText.Contains("Corrupted Modifier", StringComparison.OrdinalIgnoreCase) ||
+        // Corruption Enhancement / Corrupted Modifier / Улучшение от осквернения -> Enchant (never Desecrated!)
+        if (modText.Contains("Corruption Enhancement", StringComparison.OrdinalIgnoreCase) ||
+            modText.Contains("Corrupted Enhancement", StringComparison.OrdinalIgnoreCase) ||
+            modText.Contains("Corrupted Modifier", StringComparison.OrdinalIgnoreCase) ||
             modText.Contains("Corrupted Implicit", StringComparison.OrdinalIgnoreCase) ||
             modText.Contains("Улучшение от осквернения", StringComparison.OrdinalIgnoreCase))
         {
@@ -966,8 +972,10 @@ public static partial class Poe2ClipboardParser
             hasDomain = true;
             domain = ModDomain.Implicit;
         }
-        else if (modText.Contains("Enchant", StringComparison.OrdinalIgnoreCase) ||
-                 modText.Contains("Улучшение", StringComparison.OrdinalIgnoreCase))
+        else if (modText.Contains("Enhancement", StringComparison.OrdinalIgnoreCase) ||
+                 modText.Contains("Enchant", StringComparison.OrdinalIgnoreCase) ||
+                 modText.Contains("Улучшение", StringComparison.OrdinalIgnoreCase) ||
+                 modText.Contains("Зачарован", StringComparison.OrdinalIgnoreCase))
         {
             hasDomain = true;
             domain = ModDomain.Enchant;
@@ -1216,17 +1224,20 @@ public static partial class Poe2ClipboardParser
         }
 
         // Smart initial checkbox selection:
-        // - Uniques: auto-check variant-defining '|' stats (e.g. Pale Sovereign's Demand Affinities, Megalomaniac Notables, Prism of Belief)
-        //   and '# uses remaining' on Unique Tablets; otherwise leave unchecked so Base/Name search works without over-constraining numeric rolls!
-        //   Hide non-variable Unique stats per EE2 rules while keeping numeric rolls without (min-max) bounds visible.
+        // - Uniques: auto-check Enchants (Corruption Enhancements / Distilled Anoints), variant-defining '|' stats
+        //   (e.g. Pale Sovereign's Demand Affinities, Megalomaniac Notables, Prism of Belief), and '# uses remaining' on Unique Tablets;
+        //   never hide Enchants under const-roll hiding; hide non-variable Unique explicit/implicit stats per EE2 rules.
         if (item.Rarity == Poe2ItemRarity.Unique)
         {
             var isVariantPipe = mod.MatchedStat != null && mod.MatchedStat.Id.Contains('|', StringComparison.Ordinal);
-            var autoCheck = isVariantPipe || isUsesRemaining;
+            var isUniqueEnchant = mod.Domain == ModDomain.Enchant && mod.MatchedStat != null &&
+                                  mod.BetterDirection != StatBetterDirection.NegativeRoll;
+            var autoCheck = isVariantPipe || isUsesRemaining || isUniqueEnchant;
 
             if (!isUsesRemaining &&
+                mod.Domain != ModDomain.Enchant &&
                 ((mod.HasRollBounds && mod.RollBoundMin == mod.RollBoundMax) ||
-                 (mod.Values.Count == 0 && !mod.IsUnscalable && !isVariantPipe)))
+                 (mod.Values.Count == 0 && !isVariantPipe)))
             {
                 mod.IsHiddenByDefault = true;
                 mod.HiddenReason = "filters.hide_const_roll";
@@ -1281,7 +1292,14 @@ public static partial class Poe2ClipboardParser
             (sk.Contains("charm slot") || sk.Contains("ячейки оберег") || sk.Contains("ячеек оберег")) &&
             mod.Values.Count > 0 && mod.Values[0] >= 2;
 
+        var isCorruptedOrAddedEnchant =
+            mod.Domain == ModDomain.Enchant &&
+            mod.MatchedStat != null &&
+            mod.BetterDirection != StatBetterDirection.NegativeRoll &&
+            (mod.GenerationTag == "Corrupted" || item.Corrupted || item.TradeCategory == "accessory.amulet");
+
         var isCoreRoll =
+            isCorruptedOrAddedEnchant ||
             (!isNonPlayerTarget && (sk.Contains("maximum life") || sk.Contains("максимуму здоровья"))) ||
             (!isNonPlayerTarget && (sk.Contains("energy shield") || sk.Contains("энергетического щита"))) ||
             sk.Contains("to spirit") || sk.Contains("к духу") ||

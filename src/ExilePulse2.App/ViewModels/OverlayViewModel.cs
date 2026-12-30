@@ -1540,8 +1540,7 @@ public sealed class OverlayViewModel : ObservableBase
         {
             var showSockets = !item.IsCurrencyOrExchange && (item.Metrics.AugmentSockets > 0 || normalMaxSockets > 0);
             var autoEnableSockets = isOverSocketedEquipment ||
-                                    (item.IsExceptional && item.Metrics.AugmentSockets >= 2) ||
-                                    (item.Corrupted && normalMaxSockets > 0 && item.Metrics.AugmentSockets >= Math.Max(2, normalMaxSockets));
+                                    (item.IsExceptional && item.Metrics.AugmentSockets >= 2);
             var defaultSocketMin = item.Metrics.AugmentSockets > 0
                 ? item.Metrics.AugmentSockets
                 : (normalMaxSockets > 0 ? normalMaxSockets + 1 : (int?)null);
@@ -1754,11 +1753,12 @@ public sealed class OverlayViewModel : ObservableBase
 
         _suppressAutoSearch = false;
 
-        var hasCheckedVariantMods = item.Rarity == Poe2ItemRarity.Unique &&
-                                    item.Mods.Any(m => m.IsChecked && m.MatchedStat != null && m.MatchedStat.Id.Contains('|', StringComparison.Ordinal));
+        var hasCheckedSpecialUniqueMods = item.Rarity == Poe2ItemRarity.Unique &&
+                                          item.Mods.Any(m => m.IsChecked && m.MatchedStat != null &&
+                                                             (m.Domain == ModDomain.Enchant || m.MatchedStat.Id.Contains('|', StringComparison.Ordinal)));
         var isDbPricedSimpleUnique = item.Rarity == Poe2ItemRarity.Unique &&
                                      HasNinjaQuote &&
-                                     !hasCheckedVariantMods &&
+                                     !hasCheckedSpecialUniqueMods &&
                                      !SocketsChip.IsActive;
 
         var shouldInitialSearch = forcePinned ? _config.LockedInitialSearch : _config.SmartInitialSearch;

@@ -948,6 +948,7 @@ public sealed class TradeMetadataService
     [
         "(Local)", "(На предмете)",
         "(Global)", "(Общее)",
+        "(Enchant)", "(Улучшение)", "(Зачарование)",
         "(Armour)", "(Доспехи)",
         "(Weapons)", "(Оружие)",
         "(Jewellery)", "(Бижутерия)",

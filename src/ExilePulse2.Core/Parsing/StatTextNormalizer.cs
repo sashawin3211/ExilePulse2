@@ -9,7 +9,7 @@ public static partial class StatTextNormalizer
     [GeneratedRegex(@"\[(?:[^\]|]+\|)?([^\]]+)\]", RegexOptions.Compiled)]
     private static partial Regex BracketLinkRegex();
 
-    [GeneratedRegex(@"\s*\((implicit|fractured|enchant|rune|augment|crafted|desecrated|sanctum|skill|собственное|расколотый|зачарование|руна|усиление|ремесло|очернённый|очернённое|осквернённый|осквернённое)\)\s*", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\s*\((implicit|fractured|enchant|enhancement|rune|added\s+rune|augment|crafted|desecrated|sanctum|skill|собственное|расколотый|улучшение|зачарование|руна|добавленная\s+руна|усиление|ремесло|очернённый|очернённое|осквернённый|осквернённое)\)\s*", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex DomainTagRegex();
 
     [GeneratedRegex(@"\s*\((augmented|unmet|улучшено)\)\s*", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
@@ -138,11 +138,11 @@ public static partial class StatTextNormalizer
                     detectedDomain = ModDomain.Fractured;
                     hasExplicitDomainTag = true;
                     break;
-                case "enchant" or "зачарование" or "осквернённый" or "осквернённое":
+                case "enchant" or "enhancement" or "улучшение" or "зачарование" or "осквернённый" or "осквернённое":
                     detectedDomain = ModDomain.Enchant;
                     hasExplicitDomainTag = true;
                     break;
-                case "rune" or "augment" or "руна" or "усиление":
+                case "rune" or "added rune" or "augment" or "руна" or "добавленная руна" or "усиление":
                     detectedDomain = ModDomain.Rune;
                     hasExplicitDomainTag = true;
                     break;

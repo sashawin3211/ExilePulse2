@@ -2320,4 +2320,155 @@ public sealed class M2OverlayAndHooksTests : IDisposable
         var overlayXaml = File.ReadAllText(Path.Combine(GetPoe2PriceCheckerRoot(), "src", "ExilePulse2.App", "Views", "PriceOverlayWindow.xaml"));
         Assert.DoesNotContain("Chip.IsVisible", overlayXaml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Gloomform_CorruptionEnhancement_ParsesAsEnchant_AutoChecks_AndRunsLiveTrade2SearchEvenWithNinjaUniqueDbQuote()
+    {
+        var dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "leagues_en.json"),
+            """{"result":[{"id":"Conquerors of Wraeclast","realm":"poe2","text":"Conquerors of Wraeclast"}]}""");
+        File.WriteAllText(Path.Combine(dir, "static_en.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "items_en.json"),
+            """
+            {"result":[
+              {"id":"armour","label":"Armour","entries":[
+                {"type":"Waxed Jacket","text":"Gloomform Waxed Jacket","name":"Gloomform","flags":{"unique":true}}
+              ]}
+            ]}
+            """);
+        File.WriteAllText(Path.Combine(dir, "stats_en.json"),
+            """
+            {"result":[
+              {"id":"enchant","label":"Enchant","entries":[
+                {"id":"enchant.stat_472520716","text":"#% of Damage taken Recouped as Mana","type":"enchant"}
+              ]},
+              {"id":"skill","label":"Skill","entries":[
+                {"id":"skill.shadow_illusion","text":"Grants Skill: Level # Shadow Illusion","type":"skill"}
+              ]},
+              {"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_472520716","text":"#% of Damage taken Recouped as Mana","type":"explicit"},
+                {"id":"explicit.stat_1999113864","text":"#% increased Evasion and Energy Shield","type":"explicit"},
+                {"id":"explicit.stat_3261801346","text":"# to Dexterity","type":"explicit"},
+                {"id":"explicit.stat_3372524247","text":"#% to Fire Resistance","type":"explicit"},
+                {"id":"explicit.stat_1263695895","text":"#% increased Light Radius","type":"explicit"},
+                {"id":"explicit.stat_3013194536","text":"Evasion Rating is doubled while Sprinting","type":"explicit"},
+                {"id":"explicit.stat_2080373320","text":"Enemies in your Presence are Blinded","type":"explicit"},
+                {"id":"explicit.stat_1464727508","text":"Enemies in your Presence are Blinded","type":"explicit"}
+              ]}
+            ]}
+            """);
+
+        var meta = new TradeMetadataService(dir);
+        await meta.InitializeAsync();
+
+        // Seed Gloomform in local Unique DB (1 ex uncorrupted floor) to verify quick Ctrl+D does NOT skip Trade2 when Enchant is present!
+        var snap = new NinjaExchangeSnapshot
+        {
+            League = "Conquerors of Wraeclast",
+            FetchedUtc = DateTime.UtcNow,
+            ExaltedPerDivine = 300.0,
+            ChaosPerDivine = 26.0,
+            AllQuotes =
+            [
+                new NinjaItemQuote { Id = "gloomform-waxed-jacket", Name = "Gloomform (Waxed Jacket)", BaseType = "Waxed Jacket", Category = "UniqueArmours", ExaltedValue = 1.0, DivineValue = 0.003 }
+            ]
+        };
+        File.WriteAllText(Path.Combine(dir, "ninja_poe2_v2_Conquerors of Wraeclast.json"), JsonSerializer.Serialize(snap));
+        var ninja = new PoeNinjaExchangeService(dir);
+        await ninja.RefreshAsync("Conquerors of Wraeclast");
+
+        const string gloomformTxt =
+            """
+            Item Class: Body Armours
+            Rarity: Unique
+            Gloomform
+            Waxed Jacket
+            --------
+            Quality: +20% (augmented)
+            Evasion Rating: 139 (augmented)
+            Energy Shield: 65 (augmented)
+            --------
+            Requires: Level 11, 12 (augmented) Dex, 12 (augmented) Int
+            --------
+            Sockets: S S 
+            --------
+            Item Level: 79
+            --------
+            { Corruption Enhancement — Life, Mana }
+            16(10-20)% of Damage taken Recouped as Mana
+            --------
+            Grants Skill: Level 18 Shadow Illusion
+            --------
+            { Unique Modifier — Evasion, Energy Shield }
+            118(100-150)% increased Evasion and Energy Shield
+            { Unique Modifier — Attribute }
+            +10(10-20) to Dexterity
+            { Unique Modifier — Elemental, Fire, Resistance }
+            +12(10-20)% to Fire Resistance
+            { Unique Modifier }
+            20% reduced Light Radius
+            { Unique Modifier }
+            Evasion Rating is doubled while Sprinting — Unscalable Value
+            { Unique Modifier — Ailment }
+            Enemies in your Presence are Blinded — Unscalable Value
+            --------
+            "It was in this forsaken land that thieves,
+            murderers, and outcasts sought refuge:
+            first from the Empire, and later from themselves."
+            - Kylian Cyaxan
+            --------
+            Corrupted
+            """;
+
+        var item = Poe2ClipboardParser.Parse(gloomformTxt, meta, 0.85);
+        Assert.Equal(Poe2ItemRarity.Unique, item.Rarity);
+        Assert.True(item.Corrupted);
+
+        // 1. "{ Corruption Enhancement — Life, Mana }" MUST resolve to ModDomain.Enchant ("enchant.stat_472520716"), visible & auto-checked!
+        var enchantMod = item.Mods[0];
+        Assert.Equal(ModDomain.Enchant, enchantMod.Domain);
+        Assert.Equal("Corrupted", enchantMod.GenerationTag);
+        Assert.Equal("enchant.stat_472520716", enchantMod.MatchedStat?.Id);
+        Assert.False(enchantMod.IsHiddenByDefault);
+        Assert.True(enchantMod.IsChecked);
+        Assert.Equal(13.0, enchantMod.FilterMin);
+
+        // Non-variant Unscalable Unique constant lines ("while Sprinting", "Presence are Blinded") are hidden under const-roll
+        Assert.True(item.Mods.Single(m => m.CleanText.Contains("Sprinting")).IsHiddenByDefault);
+        Assert.True(item.Mods.Single(m => m.CleanText.Contains("Blinded")).IsHiddenByDefault);
+
+        // 2. Quick Ctrl+D (forcePinned: false) MUST execute live Trade2 search with enchant.stat_472520716 (not stop at 1 ex Unique DB!)
+        var tradeCalls = 0;
+        var lastReqBody = string.Empty;
+        var handler = new MockTradeHttpHandler(req =>
+        {
+            if (req.RequestUri!.ToString().Contains("/api/trade2/search/poe2/", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref tradeCalls);
+                lastReqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"gf1","total":18,"result":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new Poe2TradeApiClient(meta, ninja, http);
+        var vm = new OverlayViewModel(new AppConfig { SmartInitialSearch = true, DefaultMinRollRatio = 0.85 }, meta, ninja, client, _ => { }, () => { });
+
+        await vm.LoadItemAsync(item, forcePinned: false);
+        Assert.Equal(1, tradeCalls);
+        Assert.False(vm.SocketsChip.IsActive); // Normal 2-socket chest should not needlessly restrict rune_sockets >= 2
+
+        using (var doc = JsonDocument.Parse(lastReqBody))
+        {
+            var q = doc.RootElement.GetProperty("query");
+            Assert.Equal("Gloomform", q.GetProperty("name").GetString());
+            Assert.Equal("Waxed Jacket", q.GetProperty("type").GetString());
+            var statFilter = Assert.Single(q.GetProperty("stats")[0].GetProperty("filters").EnumerateArray());
+            Assert.Equal("enchant.stat_472520716", statFilter.GetProperty("id").GetString());
+            Assert.Equal(13, statFilter.GetProperty("value").GetProperty("min").GetInt32());
+        }
+    }
 }
