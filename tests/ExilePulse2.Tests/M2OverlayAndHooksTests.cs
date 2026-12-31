@@ -2471,4 +2471,72 @@ public sealed class M2OverlayAndHooksTests : IDisposable
             Assert.Equal(13, statFilter.GetProperty("value").GetProperty("min").GetInt32());
         }
     }
+
+    [Fact]
+    public async Task DashboardViewModel_SyncFromLoadedServices_NeverLoopsOnWpfComboBoxNullReset_AndDeduplicatesConfigWrites()
+    {
+        var dir = NewTempDir();
+        var cfgPath = Path.Combine(dir, "settings.json");
+        var cfg = new AppConfig { League = "Conquerors of Wraeclast" };
+        cfg.Save(cfgPath);
+        Assert.True(File.Exists(cfgPath));
+
+        // Verify AppConfig.Save skips redundant disk writes when content is unchanged
+        var firstStamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(cfgPath, firstStamp);
+        cfg.Save(cfgPath);
+        Assert.Equal(firstStamp, File.GetLastWriteTimeUtc(cfgPath));
+
+        File.WriteAllText(Path.Combine(dir, "leagues_en.json"), """{"result":[{"id":"Conquerors of Wraeclast","text":"Conquerors of Wraeclast"},{"id":"HC Conquerors of Wraeclast","text":"HC Conquerors of Wraeclast"},{"id":"Standard","text":"Standard"}]}""");
+        File.WriteAllText(Path.Combine(dir, "stats_en.json"), """{"result":[{"id":"explicit","label":"Explicit","entries":[{"id":"explicit.stat_1","text":"# to Life","type":"explicit"}]}]}""");
+        File.WriteAllText(Path.Combine(dir, "items_en.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "static_en.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "stats_ru.json"), """{"result":[]}""");
+        File.WriteAllText(Path.Combine(dir, "items_ru.json"), """{"result":[]}""");
+
+        var meta = new TradeMetadataService(dir);
+        await meta.InitializeAsync();
+
+        var ninjaHttpCalls = 0;
+        var handler = new MockTradeHttpHandler(_ =>
+        {
+            Interlocked.Increment(ref ninjaHttpCalls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"core":{"items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}],"rates":{"exalted":290,"chaos":22}},"items":[{"id":"exalted","name":"Exalted Orb"}],"lines":[{"id":"exalted","primaryValue":0.0034}]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var ninja = new PoeNinjaExchangeService(dir, http);
+
+        var vm = new DashboardViewModel(cfg, cfgPath, meta, ninja, _ => { });
+
+        // Simulate WPF ComboBox TwoWay SelectedItem behavior: whenever AvailableLeagues resets/mutates,
+        // WPF ComboBox synchronously pushes null into SelectedItem -> vm.League!
+        var collectionMutations = 0;
+        vm.AvailableLeagues.CollectionChanged += (_, _) =>
+        {
+            collectionMutations++;
+            vm.League = null!;
+        };
+
+        // Call SyncFromLoadedServices multiple times:
+        // 1st call updates 4 default leagues -> 3 seeded leagues (triggers CollectionChanged -> pushes null!),
+        // 2nd & 3rd calls see identical leagues (must NOT clear/mutate AvailableLeagues at all!)
+        vm.SyncFromLoadedServices();
+        vm.SyncFromLoadedServices();
+        vm.SyncFromLoadedServices();
+
+        await Task.Delay(120);
+
+        Assert.Equal("Conquerors of Wraeclast", vm.League);
+        Assert.Equal("Conquerors of Wraeclast", cfg.League);
+        Assert.Equal(0, ninjaHttpCalls); // Zero cascading RefreshNinjaAsync loops!
+        Assert.True(collectionMutations <= 4, $"AvailableLeagues mutated {collectionMutations} times instead of once!");
+
+        // Verify NativeOverlayHooks installs & disposes cleanly on its own dedicated background Win32 pump thread
+        using var hooks = new ExilePulse2.App.Interop.NativeOverlayHooks();
+        hooks.Install();
+        hooks.Dispose();
+    }
 }

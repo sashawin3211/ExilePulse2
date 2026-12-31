@@ -10,12 +10,16 @@ public sealed class NativeOverlayHooks : IDisposable
 {
     private const int WH_KEYBOARD_LL = 13;
     private const int WH_MOUSE_LL = 14;
+    private const int WM_QUIT = 0x0012;
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_KEYUP = 0x0101;
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_SYSKEYUP = 0x0105;
+    private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_MOUSEWHEEL = 0x020A;
+    private const uint PM_NOREMOVE = 0x0000;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     private const uint LLKHF_INJECTED = 0x00000010;
     private static readonly UIntPtr InjectedTag = new(0x45503250); // "EP2P"
@@ -145,6 +149,17 @@ public sealed class NativeOverlayHooks : IDisposable
         public ushort wParamH;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+    }
+
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
     [DllImport("dwmapi.dll")]
@@ -214,13 +229,52 @@ public sealed class NativeOverlayHooks : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
+    [DllImport("user32.dll")]
+    private static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostThreadMessageW(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, System.Text.StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
     private readonly LowLevelKeyboardProc _hookDelegate;
     private readonly LowLevelMouseProc _mouseHookDelegate;
     private readonly HotkeyRepeatGuard _repeatGuard = new();
     private IntPtr _hookHandle = IntPtr.Zero;
     private IntPtr _mouseHookHandle = IntPtr.Zero;
     private IntPtr _lastForegroundHwnd = IntPtr.Zero;
-    private bool _disposed;
+    private Thread? _hookThread;
+    private volatile uint _hookThreadId;
+    private System.Windows.Threading.Dispatcher? _uiDispatcher;
+    private volatile bool _disposed;
+
+    // Zero-allocation foreground HWND cache so 1000–8000Hz hooks never call Process.GetProcessById (NtQuerySystemInformation)
+    private static IntPtr s_cachedFgHwnd;
+    private static volatile bool s_cachedFgIsPoe2;
 
     private volatile bool _physicalLCtrlDown;
     private volatile bool _physicalRCtrlDown;
@@ -254,15 +308,71 @@ public sealed class NativeOverlayHooks : IDisposable
 
     public void Install()
     {
-        using var curProcess = Process.GetCurrentProcess();
-        using var curModule = curProcess.MainModule;
-        var modHandle = GetModuleHandle(curModule?.ModuleName);
+        if (_hookThread != null || _disposed)
+            return;
 
-        if (_hookHandle == IntPtr.Zero)
-            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookDelegate, modHandle, 0);
+        _uiDispatcher = System.Windows.Application.Current?.Dispatcher;
 
-        if (_mouseHookHandle == IntPtr.Zero)
-            _mouseHookHandle = SetWindowsHookExMouse(WH_MOUSE_LL, _mouseHookDelegate, modHandle, 0);
+        // CRITICAL FOR 1000Hz–8000Hz GAMING MICE (e.g. Razer Basilisk V3 Pro 35K):
+        // Never host WH_MOUSE_LL / WH_KEYBOARD_LL on the WPF UI thread! Windows synchronously waits for the
+        // hook-owning thread on every mouse packet before moving the cursor. Running hooks on an isolated
+        // Highest-priority Win32 GetMessageW pump guarantees zero cursor stalls even during heavy WPF UI work.
+        using var ready = new ManualResetEventSlim(false);
+        _hookThread = new Thread(() => RunDedicatedHookPump(ready))
+        {
+            Name = "ExilePulse2-LowLevelInputHooks",
+            IsBackground = true,
+            Priority = ThreadPriority.Highest
+        };
+        _hookThread.SetApartmentState(ApartmentState.MTA);
+        _hookThread.Start();
+        ready.Wait(TimeSpan.FromSeconds(2));
+    }
+
+    private void RunDedicatedHookPump(ManualResetEventSlim ready)
+    {
+        // Force Win32 thread message queue creation before recording thread ID
+        _ = PeekMessageW(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE);
+        _hookThreadId = GetCurrentThreadId();
+
+        IntPtr modHandle;
+        using (var curProcess = Process.GetCurrentProcess())
+        using (var curModule = curProcess.MainModule)
+        {
+            modHandle = GetModuleHandle(curModule?.ModuleName);
+        }
+
+        _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookDelegate, modHandle, 0);
+        _mouseHookHandle = SetWindowsHookExMouse(WH_MOUSE_LL, _mouseHookDelegate, modHandle, 0);
+        ready.Set();
+
+        try
+        {
+            while (!_disposed && GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessageW(ref msg);
+            }
+        }
+        finally
+        {
+            if (_hookHandle != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_hookHandle);
+                _hookHandle = IntPtr.Zero;
+            }
+            if (_mouseHookHandle != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_mouseHookHandle);
+                _mouseHookHandle = IntPtr.Zero;
+            }
+        }
+    }
+
+    private void DispatchToUi(Action action)
+    {
+        var disp = _uiDispatcher ?? System.Windows.Application.Current?.Dispatcher;
+        disp?.BeginInvoke(action);
     }
 
     [DllImport("user32.dll", EntryPoint = "SetWindowsHookEx", SetLastError = true)]
@@ -362,7 +472,7 @@ public sealed class NativeOverlayHooks : IDisposable
                         if (IsPoe2Foreground() || AllowCtrlDOutsideGame())
                         {
                             if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => RitualScanTriggered?.Invoke());
+                                DispatchToUi(() => RitualScanTriggered?.Invoke());
                             return (IntPtr)1;
                         }
                     }
@@ -370,14 +480,14 @@ public sealed class NativeOverlayHooks : IDisposable
                     if (vk == VK_F6 && !ctrl && !alt && !shift && IsPoe2Foreground())
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => RitualScanTriggered?.Invoke());
+                            DispatchToUi(() => RitualScanTriggered?.Invoke());
                         return (IntPtr)1;
                     }
 
                     if (vk == VK_D && ctrl && alt && !shift)
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PriceCheckTriggered?.Invoke(true));
+                            DispatchToUi(() => PriceCheckTriggered?.Invoke(true));
                         return (IntPtr)1;
                     }
 
@@ -386,7 +496,7 @@ public sealed class NativeOverlayHooks : IDisposable
                         if (IsPoe2Foreground() || AllowCtrlDOutsideGame())
                         {
                             if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PriceCheckTriggered?.Invoke(false));
+                                DispatchToUi(() => PriceCheckTriggered?.Invoke(false));
                             return (IntPtr)1;
                         }
                     }
@@ -394,21 +504,21 @@ public sealed class NativeOverlayHooks : IDisposable
                     if (vk == VK_SPACE && shift && !ctrl && !alt)
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => ToggleDashboardRequested?.Invoke());
+                            DispatchToUi(() => ToggleDashboardRequested?.Invoke());
                         return (IntPtr)1;
                     }
 
                     if (vk == VK_W && alt && !ctrl && !shift && (IsOverlayOpen() || IsPoe2Foreground()))
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => OpenWikiRequested?.Invoke());
+                            DispatchToUi(() => OpenWikiRequested?.Invoke());
                         return (IntPtr)1;
                     }
 
                     if (vk == VK_T && alt && !ctrl && !shift && IsOverlayOpen())
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => OpenTradeBrowserRequested?.Invoke());
+                            DispatchToUi(() => OpenTradeBrowserRequested?.Invoke());
                         return (IntPtr)1;
                     }
 
@@ -417,21 +527,21 @@ public sealed class NativeOverlayHooks : IDisposable
                         if (IsOverlayOpen() && !IsOverlayPinned())
                         {
                             if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => EscapeRequested?.Invoke());
+                                DispatchToUi(() => EscapeRequested?.Invoke());
                             return (IntPtr)1;
                         }
 
                         if (IsRitualOverlayOpen())
                         {
                             // Pass Esc through to PoE 2 so both the in-game Ritual window and our HUD close together
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => EscapeRequested?.Invoke());
+                            DispatchToUi(() => EscapeRequested?.Invoke());
                         }
                     }
 
                     if (vk == VK_F5 && !ctrl && !alt && !shift && EnableHideoutCommand() && IsPoe2Foreground() && !IsOverlayOpen())
                     {
                         if (_repeatGuard.TryBeginPress(vk, isKeyDown: true))
-                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => HideoutRequested?.Invoke());
+                            DispatchToUi(() => HideoutRequested?.Invoke());
                         return (IntPtr)1;
                     }
                 }
@@ -443,27 +553,31 @@ public sealed class NativeOverlayHooks : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        // Ultra-fast O(1) bypass for 1000Hz–8000Hz WM_MOUSEMOVE packets: 2 integer checks, zero marshaling, zero allocations
+        var msg = (int)wParam;
+        if (nCode < 0 || (msg != WM_MOUSEWHEEL && msg != WM_LBUTTONDOWN))
+            return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+
+        if (msg == WM_LBUTTONDOWN)
         {
-            var msg = (int)wParam;
-            if (msg == WM_LBUTTONDOWN && IsRitualOverlayOpen() && IsPoe2Foreground())
+            if (IsRitualOverlayOpen() && IsPoe2Foreground())
             {
                 var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 var pt = info.pt;
-                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => LeftMouseClickedInGame?.Invoke(pt));
+                DispatchToUi(() => LeftMouseClickedInGame?.Invoke(pt));
             }
-            else if (msg == WM_MOUSEWHEEL && EnableCtrlWheelStashScroll() && !IsOverlayOpen())
+        }
+        else // msg == WM_MOUSEWHEEL
+        {
+            if (IsCtrlPhysicallyHeld() && EnableCtrlWheelStashScroll() && !IsOverlayOpen() && IsPoe2Foreground())
             {
-                if (IsCtrlPhysicallyHeld() && IsPoe2Foreground())
+                var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var delta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
+                if (delta != 0)
                 {
-                    var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    var delta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
-                    if (delta != 0)
-                    {
-                        var key = (ushort)(delta > 0 ? VK_LEFT : VK_RIGHT);
-                        _ = SendInput(2, [MakeKeyInput(key, false, extended: true), MakeKeyInput(key, true, extended: true)], Marshal.SizeOf<INPUT>());
-                        return (IntPtr)1;
-                    }
+                    var key = (ushort)(delta > 0 ? VK_LEFT : VK_RIGHT);
+                    _ = SendInput(2, [MakeKeyInput(key, false, extended: true), MakeKeyInput(key, true, extended: true)], Marshal.SizeOf<INPUT>());
+                    return (IntPtr)1;
                 }
             }
         }
@@ -473,19 +587,45 @@ public sealed class NativeOverlayHooks : IDisposable
 
     public static bool IsPoe2Foreground()
     {
+        var hWnd = GetForegroundWindow();
+        if (hWnd == IntPtr.Zero)
+            return false;
+
+        // Fast lock-free HWND cache hit (99.999% of checks while in-game: 0 syscalls, 0 allocations)
+        if (hWnd == Volatile.Read(ref s_cachedFgHwnd))
+            return s_cachedFgIsPoe2;
+
         try
         {
-            var hWnd = GetForegroundWindow();
-            if (hWnd == IntPtr.Zero)
-                return false;
-
             _ = GetWindowThreadProcessId(hWnd, out var pid);
             if (pid == 0)
                 return false;
 
-            using var proc = Process.GetProcessById((int)pid);
-            var name = proc.ProcessName;
-            return name.StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase);
+            var isPoe = false;
+            var hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc != IntPtr.Zero)
+            {
+                try
+                {
+                    var sb = new System.Text.StringBuilder(260);
+                    var len = sb.Capacity;
+                    if (QueryFullProcessImageNameW(hProc, 0, sb, ref len) && len > 0)
+                    {
+                        var path = sb.ToString(0, len);
+                        var slash = Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/'));
+                        var exe = slash >= 0 ? path.AsSpan(slash + 1) : path.AsSpan();
+                        isPoe = exe.StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                finally
+                {
+                    _ = CloseHandle(hProc);
+                }
+            }
+
+            s_cachedFgIsPoe2 = isPoe;
+            Volatile.Write(ref s_cachedFgHwnd, hWnd);
+            return isPoe;
         }
         catch
         {
@@ -989,15 +1129,27 @@ public sealed class NativeOverlayHooks : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        if (_hookHandle != IntPtr.Zero)
+
+        var tid = _hookThreadId;
+        if (tid != 0)
         {
-            UnhookWindowsHookEx(_hookHandle);
-            _hookHandle = IntPtr.Zero;
+            _ = PostThreadMessageW(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            _hookThread?.Join(TimeSpan.FromMilliseconds(500));
+            _hookThread = null;
+            _hookThreadId = 0;
         }
-        if (_mouseHookHandle != IntPtr.Zero)
+        else
         {
-            UnhookWindowsHookEx(_mouseHookHandle);
-            _mouseHookHandle = IntPtr.Zero;
+            if (_hookHandle != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_hookHandle);
+                _hookHandle = IntPtr.Zero;
+            }
+            if (_mouseHookHandle != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_mouseHookHandle);
+                _mouseHookHandle = IntPtr.Zero;
+            }
         }
     }
 }

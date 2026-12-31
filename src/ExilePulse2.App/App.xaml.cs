@@ -35,6 +35,8 @@ public partial class App : System.Windows.Application
     private DashboardWindow _dashboardWindow = null!;
     private System.Windows.Threading.DispatcherTimer? _ninjaRefreshTimer;
     private bool _copyInFlight;
+    private volatile bool _isOverlayVisible;
+    private volatile bool _isRitualHudVisible;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -82,14 +84,16 @@ public partial class App : System.Windows.Application
         _overlayVm.ToggleAppleThemeRequested += ToggleAppleTheme;
         _overlayVm.ListingStatusChanged += () =>
         {
-            _config.Save(_configPath);
+            _config.SaveBackgroundDebounced(_configPath);
             Dispatcher.BeginInvoke(() => _dashboardVm.SyncListingStatusFromConfig());
         };
         _dashboardVm.ToggleAppleThemeRequested += ToggleAppleTheme;
 
         _overlayWindow = new PriceOverlayWindow(_overlayVm);
+        _overlayWindow.IsVisibleChanged += (_, _) => _isOverlayVisible = _overlayWindow.IsVisible;
         _overlayWindow.ShouldHoldOpenWhileCtrl = () => _config.KeepOverlayWhileCtrlHeld && (_hooks?.IsCtrlPhysicallyHeld() ?? false);
         _ritualHudWindow = new RitualGridOverlayWindow();
+        _ritualHudWindow.IsVisibleChanged += (_, _) => _isRitualHudVisible = _ritualHudWindow.IsVisible;
 
         SetupTrayIcon();
         SetupGlobalHooks();
@@ -158,9 +162,10 @@ public partial class App : System.Windows.Application
         _hooks = new NativeOverlayHooks
         {
             AllowCtrlDOutsideGame = () => _config.AllowCtrlDOutsideGame,
-            IsOverlayOpen = () => _overlayWindow.IsVisible,
+            // Lock-free volatile booleans so the dedicated Highest-priority hook thread NEVER touches WPF DispatcherObjects!
+            IsOverlayOpen = () => _isOverlayVisible,
             IsOverlayPinned = () => _overlayVm.IsPinned,
-            IsRitualOverlayOpen = () => _ritualHudWindow.IsVisible,
+            IsRitualOverlayOpen = () => _isRitualHudVisible,
             EnableCtrlWheelStashScroll = () => _config.EnableCtrlWheelStashScroll,
             EnableHideoutCommand = () => _config.EnableHideoutCommand
         };
@@ -281,7 +286,7 @@ public partial class App : System.Windows.Application
         var nextIsLight = !AppleThemeManager.IsLight;
         _config.AppleTheme = nextIsLight ? "light" : "dark";
         AppleThemeManager.ApplyTheme(nextIsLight);
-        _config.Save(_configPath);
+        _config.SaveBackgroundDebounced(_configPath);
         _overlayVm.RefreshThemeBrushes();
         _dashboardVm.RefreshThemeState();
     }
@@ -354,6 +359,7 @@ public partial class App : System.Windows.Application
     private void ExitApplication()
     {
         _ninjaRefreshTimer?.Stop();
+        _config.Save(_configPath);
         _hooks?.Dispose();
         if (_trayIcon != null)
         {

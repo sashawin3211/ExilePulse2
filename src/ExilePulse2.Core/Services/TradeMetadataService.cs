@@ -57,29 +57,33 @@ public sealed class TradeMetadataService
 
     public async Task InitializeAsync(bool forceRefresh = false, CancellationToken ct = default)
     {
-        var ttl = TimeSpan.FromHours(12);
-
-        var leaguesJson = await LoadOrFetchAsync("leagues_en.json", "https://www.pathofexile.com/api/trade2/data/leagues", ttl, forceRefresh, ct);
-        var statsEnJson = await LoadOrFetchAsync("stats_en.json", "https://www.pathofexile.com/api/trade2/data/stats", ttl, forceRefresh, ct);
-        var itemsEnJson = await LoadOrFetchAsync("items_en.json", "https://www.pathofexile.com/api/trade2/data/items", ttl, forceRefresh, ct);
-        var staticEnJson = await LoadOrFetchAsync("static_en.json", "https://www.pathofexile.com/api/trade2/data/static", ttl, forceRefresh, ct);
-
-        // Russian metadata for RU PoE 2 clients (best-effort)
-        string statsRuJson = string.Empty;
-        string itemsRuJson = string.Empty;
-        try
+        // Run all file I/O and 18,000+ stat index construction on the thread pool so the WPF UI thread never stalls
+        await Task.Run(async () =>
         {
-            statsRuJson = await LoadOrFetchAsync("stats_ru.json", "https://ru.pathofexile.com/api/trade2/data/stats", ttl, forceRefresh, ct);
-            itemsRuJson = await LoadOrFetchAsync("items_ru.json", "https://ru.pathofexile.com/api/trade2/data/items", ttl, forceRefresh, ct);
-        }
-        catch
-        {
-            // Keep EN-only if RU domain is unreachable
-        }
+            var ttl = TimeSpan.FromHours(12);
 
-        BuildIndexes(leaguesJson, statsEnJson, statsRuJson, itemsEnJson, itemsRuJson, staticEnJson);
-        IsLoaded = _statsById.Count > 0;
-        StatusSummary = $"Статов: {_statsById.Count} | Лиг: {Leagues.Count}";
+            var leaguesJson = await LoadOrFetchAsync("leagues_en.json", "https://www.pathofexile.com/api/trade2/data/leagues", ttl, forceRefresh, ct).ConfigureAwait(false);
+            var statsEnJson = await LoadOrFetchAsync("stats_en.json", "https://www.pathofexile.com/api/trade2/data/stats", ttl, forceRefresh, ct).ConfigureAwait(false);
+            var itemsEnJson = await LoadOrFetchAsync("items_en.json", "https://www.pathofexile.com/api/trade2/data/items", ttl, forceRefresh, ct).ConfigureAwait(false);
+            var staticEnJson = await LoadOrFetchAsync("static_en.json", "https://www.pathofexile.com/api/trade2/data/static", ttl, forceRefresh, ct).ConfigureAwait(false);
+
+            // Russian metadata for RU PoE 2 clients (best-effort)
+            string statsRuJson = string.Empty;
+            string itemsRuJson = string.Empty;
+            try
+            {
+                statsRuJson = await LoadOrFetchAsync("stats_ru.json", "https://ru.pathofexile.com/api/trade2/data/stats", ttl, forceRefresh, ct).ConfigureAwait(false);
+                itemsRuJson = await LoadOrFetchAsync("items_ru.json", "https://ru.pathofexile.com/api/trade2/data/items", ttl, forceRefresh, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Keep EN-only if RU domain is unreachable
+            }
+
+            BuildIndexes(leaguesJson, statsEnJson, statsRuJson, itemsEnJson, itemsRuJson, staticEnJson);
+            IsLoaded = _statsById.Count > 0;
+            StatusSummary = $"Статов: {_statsById.Count} | Лиг: {Leagues.Count}";
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<string> LoadOrFetchAsync(string fileName, string url, TimeSpan ttl, bool forceRefresh, CancellationToken ct)

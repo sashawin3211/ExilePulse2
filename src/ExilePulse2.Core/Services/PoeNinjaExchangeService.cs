@@ -40,6 +40,8 @@ public sealed class PoeNinjaExchangeService
     private readonly object _lock = new();
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private NinjaExchangeSnapshot _snapshot = new();
+    private string _lastForceRefreshLeague = string.Empty;
+    private DateTime _lastForceRefreshUtc = DateTime.MinValue;
 
     public NinjaExchangeSnapshot Snapshot
     {
@@ -55,19 +57,38 @@ public sealed class PoeNinjaExchangeService
 
     public async Task<NinjaExchangeSnapshot> RefreshAsync(string league, bool forceRefresh = false, CancellationToken ct = default)
     {
-        await _refreshGate.WaitAsync(ct);
-        try
+        var effectiveLeague = string.IsNullOrWhiteSpace(league) ? "Conquerors of Wraeclast" : league.Trim();
+
+        // Execute entire HTTP + JSON parse/serialize pipeline on the thread pool so 1.6 MB JSON work
+        // and file I/O never run on the WPF UI synchronization context.
+        return await Task.Run(async () =>
         {
-            return await RefreshCoreAsync(league, forceRefresh, ct);
-        }
-        finally
-        {
-            _refreshGate.Release();
-        }
+            await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return await RefreshCoreAsync(effectiveLeague, forceRefresh, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _refreshGate.Release();
+            }
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<NinjaExchangeSnapshot> RefreshCoreAsync(string league, bool forceRefresh, CancellationToken ct)
     {
+        // Anti-storm cooldown: never hammer poe.ninja or rewrite 1.6 MB cache multiple times within 5 seconds for the same league
+        if (forceRefresh)
+        {
+            var cur = Snapshot;
+            if (cur.AllQuotes.Count > 0 &&
+                string.Equals(_lastForceRefreshLeague, league, StringComparison.OrdinalIgnoreCase) &&
+                DateTime.UtcNow - _lastForceRefreshUtc < TimeSpan.FromSeconds(5))
+            {
+                return cur;
+            }
+        }
+
         var safeLeague = RegexSafeFileName(league);
         var cacheFile = Path.Combine(_cacheDir, $"ninja_poe2_v2_{safeLeague}.json");
         var ttl = TimeSpan.FromMinutes(30);
@@ -76,8 +97,8 @@ public sealed class PoeNinjaExchangeService
         {
             try
             {
-                var cachedJson = await File.ReadAllTextAsync(cacheFile, ct);
-                var restored = JsonSerializer.Deserialize<NinjaExchangeSnapshot>(cachedJson);
+                await using var readStream = new FileStream(cacheFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 32768, useAsync: true);
+                var restored = await JsonSerializer.DeserializeAsync<NinjaExchangeSnapshot>(readStream, cancellationToken: ct).ConfigureAwait(false);
                 if (restored != null && restored.AllQuotes.Count > 0)
                 {
                     var normSnap = RebuildLookupDictionaries(restored);
@@ -91,6 +112,12 @@ public sealed class PoeNinjaExchangeService
             }
         }
 
+        if (forceRefresh)
+        {
+            _lastForceRefreshLeague = league;
+            _lastForceRefreshUtc = DateTime.UtcNow;
+        }
+
         var quotesById = new ConcurrentDictionary<string, NinjaItemQuote>(StringComparer.OrdinalIgnoreCase);
         var uniqueCandidates = new ConcurrentDictionary<string, (NinjaItemQuote Quote, bool Corrupted, int ListingCount)>(StringComparer.OrdinalIgnoreCase);
         double exPerDiv = 280.0;
@@ -98,15 +125,11 @@ public sealed class PoeNinjaExchangeService
         var rateSync = new object();
 
         // 0. Primary fast single-blob fetch (includes ALL 820+ PoE 2 Uniques + PrecursorTablets + all 15 Exchange categories in one 370KB JSON)
-        var aggregatedSnap = await TryFetchAggregatedOverviewAsync(league, ct);
+        var aggregatedSnap = await TryFetchAggregatedOverviewAsync(league, ct).ConfigureAwait(false);
         if (aggregatedSnap != null && aggregatedSnap.AllQuotes.Count > 100)
         {
             lock (_lock) _snapshot = aggregatedSnap;
-            try
-            {
-                await File.WriteAllTextAsync(cacheFile, JsonSerializer.Serialize(aggregatedSnap), ct);
-            }
-            catch { }
+            await WriteSnapshotAtomicallyNoLohAsync(cacheFile, aggregatedSnap, ct).ConfigureAwait(false);
             return aggregatedSnap;
         }
 
@@ -225,8 +248,8 @@ public sealed class PoeNinjaExchangeService
         {
             try
             {
-                var cachedJson = await File.ReadAllTextAsync(cacheFile, ct);
-                var restored = JsonSerializer.Deserialize<NinjaExchangeSnapshot>(cachedJson);
+                await using var readStream = new FileStream(cacheFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 32768, useAsync: true);
+                var restored = await JsonSerializer.DeserializeAsync<NinjaExchangeSnapshot>(readStream, cancellationToken: ct).ConfigureAwait(false);
                 if (restored != null)
                 {
                     var normSnap = RebuildLookupDictionaries(restored);
@@ -247,15 +270,25 @@ public sealed class PoeNinjaExchangeService
         });
 
         lock (_lock) _snapshot = snapshot;
+        await WriteSnapshotAtomicallyNoLohAsync(cacheFile, snapshot, ct).ConfigureAwait(false);
+        return snapshot;
+    }
 
+    private static async Task WriteSnapshotAtomicallyNoLohAsync(string cacheFile, NinjaExchangeSnapshot snapshot, CancellationToken ct)
+    {
         try
         {
-            var json = JsonSerializer.Serialize(snapshot);
-            await File.WriteAllTextAsync(cacheFile, json, ct);
+            var tmpFile = cacheFile + ".tmp";
+            await using (var fs = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None, 32768, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(fs, snapshot, cancellationToken: ct).ConfigureAwait(false);
+            }
+            File.Move(tmpFile, cacheFile, overwrite: true);
         }
-        catch { }
-
-        return snapshot;
+        catch
+        {
+            // Ignore non-fatal cache write failure
+        }
     }
 
     internal static void ParseUniqueStashOverviewInto(

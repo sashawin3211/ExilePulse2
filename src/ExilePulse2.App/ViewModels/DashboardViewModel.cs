@@ -60,6 +60,10 @@ public sealed class DashboardViewModel : ObservableBase
     private readonly GitHubUpdateService _updateService;
     private readonly Action? _onAppShutdownRequested;
     private readonly bool _isInitializing = true;
+    private bool _isSyncingFromServices;
+    private NinjaExchangeSnapshot? _builtQuotesSnapshot;
+
+    private bool CanTriggerLiveSave => !_isInitializing && !_isSyncingFromServices;
 
     public DashboardViewModel(
         AppConfig config,
@@ -224,7 +228,15 @@ public sealed class DashboardViewModel : ObservableBase
     public string League
     {
         get => _league;
-        set { if (SetProperty(ref _league, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set
+        {
+            // CRITICAL: Ignore transient null/empty values pushed by WPF ComboBox TwoWay binding when ItemsSource mutates!
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
+            if (SetProperty(ref _league, value) && CanTriggerLiveSave)
+                ApplyLiveSettingsToConfig(saveToDisk: true);
+        }
     }
 
     private bool _syncingStatusOption;
@@ -234,6 +246,9 @@ public sealed class DashboardViewModel : ObservableBase
         get => _listingStatus;
         set
         {
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
             if (SetProperty(ref _listingStatus, value))
             {
                 if (!_syncingStatusOption)
@@ -245,7 +260,7 @@ public sealed class DashboardViewModel : ObservableBase
                         SelectedStatusFilterOption = match;
                     _syncingStatusOption = false;
                 }
-                if (!_isInitializing)
+                if (CanTriggerLiveSave)
                     ApplyLiveSettingsToConfig(saveToDisk: true);
             }
         }
@@ -282,105 +297,111 @@ public sealed class DashboardViewModel : ObservableBase
     public string CoreCurrency
     {
         get => _coreCurrency;
-        set { if (SetProperty(ref _coreCurrency, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+            if (SetProperty(ref _coreCurrency, value) && CanTriggerLiveSave)
+                ApplyLiveSettingsToConfig(saveToDisk: true);
+        }
     }
 
     private CurrencyFilterOptionVm _selectedDefaultCurrencyOption = null!;
     public CurrencyFilterOptionVm SelectedDefaultCurrencyOption
     {
         get => _selectedDefaultCurrencyOption;
-        set { if (SetProperty(ref _selectedDefaultCurrencyOption, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (value != null && SetProperty(ref _selectedDefaultCurrencyOption, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private int _minRollPct = 85;
     public int MinRollPct
     {
         get => _minRollPct;
-        set { if (SetProperty(ref _minRollPct, Math.Clamp(value, 50, 100)) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _minRollPct, Math.Clamp(value, 50, 100)) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _smartInitialSearch = true;
     public bool SmartInitialSearch
     {
         get => _smartInitialSearch;
-        set { if (SetProperty(ref _smartInitialSearch, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _smartInitialSearch, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _lockedInitialSearch = true;
     public bool LockedInitialSearch
     {
         get => _lockedInitialSearch;
-        set { if (SetProperty(ref _lockedInitialSearch, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _lockedInitialSearch, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _defaultAllModsSelected;
     public bool DefaultAllModsSelected
     {
         get => _defaultAllModsSelected;
-        set { if (SetProperty(ref _defaultAllModsSelected, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _defaultAllModsSelected, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _alwaysShowModTiers = true;
     public bool AlwaysShowModTiers
     {
         get => _alwaysShowModTiers;
-        set { if (SetProperty(ref _alwaysShowModTiers, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _alwaysShowModTiers, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _activateStockFilter;
     public bool ActivateStockFilter
     {
         get => _activateStockFilter;
-        set { if (SetProperty(ref _activateStockFilter, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _activateStockFilter, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _collapseByAccount = true;
     public bool CollapseByAccount
     {
         get => _collapseByAccount;
-        set { if (SetProperty(ref _collapseByAccount, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _collapseByAccount, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _searchByCategorySlotForRares = true;
     public bool SearchByCategorySlotForRares
     {
         get => _searchByCategorySlotForRares;
-        set { if (SetProperty(ref _searchByCategorySlotForRares, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _searchByCategorySlotForRares, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _allowCtrlDOutsideGame;
     public bool AllowCtrlDOutsideGame
     {
         get => _allowCtrlDOutsideGame;
-        set { if (SetProperty(ref _allowCtrlDOutsideGame, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _allowCtrlDOutsideGame, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _enableCtrlWheelStashScroll = true;
     public bool EnableCtrlWheelStashScroll
     {
         get => _enableCtrlWheelStashScroll;
-        set { if (SetProperty(ref _enableCtrlWheelStashScroll, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _enableCtrlWheelStashScroll, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _enableHideoutCommand = true;
     public bool EnableHideoutCommand
     {
         get => _enableHideoutCommand;
-        set { if (SetProperty(ref _enableHideoutCommand, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _enableHideoutCommand, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _enableMapCheckCard = true;
     public bool EnableMapCheckCard
     {
         get => _enableMapCheckCard;
-        set { if (SetProperty(ref _enableMapCheckCard, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _enableMapCheckCard, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _keepOverlayWhileCtrlHeld = true;
     public bool KeepOverlayWhileCtrlHeld
     {
         get => _keepOverlayWhileCtrlHeld;
-        set { if (SetProperty(ref _keepOverlayWhileCtrlHeld, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _keepOverlayWhileCtrlHeld, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private double _uiScale = 2.0;
@@ -395,7 +416,7 @@ public sealed class DashboardViewModel : ObservableBase
                 OnPropertyChanged(nameof(UiScalePctText));
                 OnPropertyChanged(nameof(WindowWidth));
                 OnPropertyChanged(nameof(WindowHeight));
-                if (!_isInitializing)
+                if (CanTriggerLiveSave)
                     ApplyLiveSettingsToConfig(saveToDisk: true);
             }
         }
@@ -436,21 +457,21 @@ public sealed class DashboardViewModel : ObservableBase
     public string UpdateGitHubRepo
     {
         get => _updateGitHubRepo;
-        set { if (SetProperty(ref _updateGitHubRepo, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _updateGitHubRepo, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _autoCheckUpdatesOnStartup = true;
     public bool AutoCheckUpdatesOnStartup
     {
         get => _autoCheckUpdatesOnStartup;
-        set { if (SetProperty(ref _autoCheckUpdatesOnStartup, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _autoCheckUpdatesOnStartup, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _autoInstallUpdatesOnStartup;
     public bool AutoInstallUpdatesOnStartup
     {
         get => _autoInstallUpdatesOnStartup;
-        set { if (SetProperty(ref _autoInstallUpdatesOnStartup, value) && !_isInitializing) ApplyLiveSettingsToConfig(saveToDisk: true); }
+        set { if (SetProperty(ref _autoInstallUpdatesOnStartup, value) && CanTriggerLiveSave) ApplyLiveSettingsToConfig(saveToDisk: true); }
     }
 
     private bool _hasUpdateAvailable;
@@ -506,32 +527,65 @@ public sealed class DashboardViewModel : ObservableBase
 
     public void SyncFromLoadedServices()
     {
-        if (_metadata.Leagues.Count > 0)
+        _isSyncingFromServices = true;
+        try
         {
-            AvailableLeagues.Clear();
-            foreach (var l in _metadata.Leagues)
-                AvailableLeagues.Add(l.Id);
-            if (!AvailableLeagues.Contains(League))
-                League = AvailableLeagues[0];
+            if (_metadata.Leagues.Count > 0)
+            {
+                var preservedLeague = !string.IsNullOrWhiteSpace(_league) ? _league : _config.League;
+                var incoming = _metadata.Leagues
+                    .Select(l => l.Id)
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+
+                if (incoming.Count > 0)
+                {
+                    // Never call AvailableLeagues.Clear() when items match — and even when updating, keep _isSyncingFromServices=true
+                    // so WPF ComboBox TwoWay SelectedItem can NEVER null out League or trigger a save/refresh loop!
+                    if (!AvailableLeagues.SequenceEqual(incoming, StringComparer.Ordinal))
+                    {
+                        AvailableLeagues.Clear();
+                        foreach (var id in incoming)
+                            AvailableLeagues.Add(id);
+                    }
+
+                    var resolvedLeague = incoming.Contains(preservedLeague, StringComparer.Ordinal)
+                        ? preservedLeague
+                        : incoming[0];
+
+                    _league = resolvedLeague;
+                    OnPropertyChanged(nameof(League));
+
+                    if (!string.Equals(_config.League, resolvedLeague, StringComparison.Ordinal))
+                    {
+                        _config.League = resolvedLeague;
+                        _config.SaveBackgroundDebounced(_configPath);
+                    }
+                }
+            }
+
+            var snap = _ninja.Snapshot;
+            var updatedText = snap.FetchedUtc != default
+                ? $" · обн. {snap.FetchedUtc.ToLocalTime():HH:mm}"
+                : string.Empty;
+            MetadataStatus = $"Готово · {_metadata.StatusSummary} · Курсов poe.ninja: {snap.AllQuotes.Count}{updatedText}";
+            RateBanner = $"1 Divine = {snap.ExaltedPerDivine:0.#} Exalted = {snap.ChaosPerDivine:0.#} Chaos";
+
+            // Defer allocating 2,500+ NinjaQuoteRowVm view-models until the user actually opens Tab 1 ("Курсы poe.ninja"),
+            // avoiding UI-thread allocations and GC pressure during startup and 30-minute background refreshes!
+            if (!ReferenceEquals(snap, _builtQuotesSnapshot))
+                _quotesDirty = true;
+
+            if (SelectedTabIndex == 1)
+                RebuildFilteredQuotes();
+            else
+                EconomyCountText = $"{snap.AllQuotes.Count} курсов";
         }
-
-        var snap = _ninja.Snapshot;
-        var updatedText = snap.FetchedUtc != default
-            ? $" · обн. {snap.FetchedUtc.ToLocalTime():HH:mm}"
-            : string.Empty;
-        MetadataStatus = $"Готово · {_metadata.StatusSummary} · Курсов poe.ninja: {snap.AllQuotes.Count}{updatedText}";
-        RateBanner = $"1 Divine = {snap.ExaltedPerDivine:0.#} Exalted = {snap.ChaosPerDivine:0.#} Chaos";
-
-        var prebuilt = new List<NinjaQuoteRowVm>(snap.AllQuotes.Count);
-        foreach (var q in snap.AllQuotes)
-            prebuilt.Add(new NinjaQuoteRowVm(q));
-        _allQuoteRows = prebuilt;
-        _quotesDirty = true;
-
-        if (SelectedTabIndex == 1)
-            RebuildFilteredQuotes();
-        else
-            EconomyCountText = $"{_allQuoteRows.Count} курсов";
+        finally
+        {
+            _isSyncingFromServices = false;
+        }
     }
 
     public void AddHistory(HistoryEntry entry)
@@ -561,8 +615,10 @@ public sealed class DashboardViewModel : ObservableBase
 
     private void ApplyLiveSettingsToConfig(bool saveToDisk)
     {
-        var leagueChanged = !string.Equals(_config.League, League, StringComparison.Ordinal);
-        _config.League = League;
+        var effectiveLeague = string.IsNullOrWhiteSpace(League) ? _config.League : League;
+        var leagueChanged = !string.IsNullOrWhiteSpace(effectiveLeague) &&
+                            !string.Equals(_config.League, effectiveLeague, StringComparison.Ordinal);
+        _config.League = effectiveLeague;
         _config.ListingStatus = ListingStatus;
         _config.DefaultMinRollRatio = MinRollPct / 100.0;
         _config.CoreCurrency = CoreCurrency;
@@ -586,7 +642,7 @@ public sealed class DashboardViewModel : ObservableBase
         _config.AutoInstallUpdatesOnStartup = AutoInstallUpdatesOnStartup;
 
         if (saveToDisk)
-            _config.Save(_configPath);
+            _config.SaveBackgroundDebounced(_configPath);
 
         if (leagueChanged)
             _ = RefreshNinjaAsync(true);
@@ -690,6 +746,16 @@ public sealed class DashboardViewModel : ObservableBase
 
     private void RebuildFilteredQuotes()
     {
+        var snap = _ninja.Snapshot;
+        if (!ReferenceEquals(snap, _builtQuotesSnapshot))
+        {
+            var prebuilt = new List<NinjaQuoteRowVm>(snap.AllQuotes.Count);
+            foreach (var item in snap.AllQuotes)
+                prebuilt.Add(new NinjaQuoteRowVm(item));
+            _allQuoteRows = prebuilt;
+            _builtQuotesSnapshot = snap;
+        }
+
         _quotesDirty = false;
         var q = EconomySearchQuery.Trim();
         if (string.IsNullOrEmpty(q))
